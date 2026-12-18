@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.hd-4k"
+name = "4K"
+kind = "filter"
+category = "Everyday"
+order = 1
+intensity = "clarity"
+aliases = ["4k", "hd-4k"]
+description = "Ultra-sharp high-definition clarity with crisp micro-contrast and vivid clean colour."
+
+[[param]]
+key = "clarity"
+label = "Clarity"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[[param]]
+key = "vibrance"
+label = "Vibrance"
+min = 0
+max = 100
+default = 25
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

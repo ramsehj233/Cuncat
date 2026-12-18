@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.portra"
+name = "Portra"
+kind = "filter"
+category = "Film"
+order = 15
+description = "Warm natural portrait film: golden peach skin tones, airy highlights and pastel foliage."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

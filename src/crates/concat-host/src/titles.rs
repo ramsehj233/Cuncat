@@ -277,6 +277,14 @@ impl Titles {
         }
     }
 
+    /// Every font family the title painter knows, in alphabetical order:
+    /// the bundled faces plus the system's fonts.
+    pub fn font_families(&self) -> Vec<String> {
+        let mut guard = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
+        let fonts = guard.get_or_insert_with(Fonts::new);
+        fonts.families()
+    }
+
     /// Every text and shape clip on the active timeline, as an image clip
     /// each, for a `width` × `height` frame. One that fails to paint is left
     /// out and said once on stderr; the rest of the edit still renders.

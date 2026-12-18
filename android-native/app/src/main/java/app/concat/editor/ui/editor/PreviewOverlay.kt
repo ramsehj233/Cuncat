@@ -19,7 +19,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -45,14 +48,73 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** A picture's placement as concat-doc keeps it: scale, offsets as fractions of the frame, clockwise degrees. */
 data class Placement(val scale: Double, val offsetX: Double, val offsetY: Double, val rotation: Double) {
     companion object {
         fun of(clip: Clip) = Placement(clip.scale, clip.offsetX, clip.offsetY, clip.rotation)
     }
+}
+
+/** Editable live state of a clip's active top mask. */
+private data class MaskPlacement(
+    val shape: String,
+    val x: Double,
+    val y: Double,
+    val width: Double,
+    val height: Double,
+    val scale: Double,
+    val rotation: Double,
+    val roundness: Double,
+) {
+    companion object {
+        fun from(mask: JSONObject): MaskPlacement? {
+            val src = mask.optJSONObject("source") ?: return null
+            val shape = src.optString("shape").ifEmpty { return null }
+            fun JSONObject?.num(k: String, d: Double) = this?.optDouble(k, d)?.takeIf { !it.isNaN() } ?: d
+            return MaskPlacement(
+                shape = shape,
+                x = mask.num("x", 0.0),
+                y = mask.num("y", 0.0),
+                width = src.num("width", 0.66),
+                height = src.num("height", 0.66),
+                scale = mask.num("scale", 1.0),
+                rotation = mask.num("rotation", 0.0),
+                roundness = src.num("roundness", 0.0),
+            )
+        }
+    }
+
+    fun applyTo(masks: List<JSONObject>): JSONArray {
+        val out = JSONArray()
+        val base = masks.firstOrNull()?.let { JSONObject(it.toString()) } ?: JSONObject()
+        val src = (base.optJSONObject("source")?.let { JSONObject(it.toString()) } ?: JSONObject())
+            .put("kind", "shape")
+            .put("shape", shape)
+            .put("width", width.coerceIn(0.05, 2.0))
+            .put("height", height.coerceIn(0.05, 2.0))
+            .put("roundness", roundness.coerceIn(0.0, 1.0))
+        base.put("source", src)
+            .put("x", x.coerceIn(-1.0, 1.0))
+            .put("y", y.coerceIn(-1.0, 1.0))
+            .put("scale", scale.coerceIn(0.1, 3.0))
+            .put("rotation", normaliseDeg(rotation))
+        out.put(base)
+        for (i in 1 until masks.size) out.put(masks[i])
+        return out
+    }
+}
+
+private fun normaliseDeg(deg: Double): Double {
+    var r = deg % 360.0
+    if (r > 180.0) r -= 360.0
+    if (r <= -180.0) r += 360.0
+    return r
 }
 
 /**
@@ -74,14 +136,23 @@ private class Box(val centre: Offset, val width: Float, val height: Float, val d
         return Offset(d.x * cos(r) - d.y * sin(r), d.x * sin(r) + d.y * cos(r))
     }
 
-    fun corner(sx: Float, sy: Float): Offset {
+    fun localPoint(lx: Float, ly: Float): Offset {
         val r = degrees * PI.toFloat() / 180f
-        val x = sx * width / 2
-        val y = sy * height / 2
-        return centre + Offset(x * cos(r) - y * sin(r), x * sin(r) + y * cos(r))
+        return centre + Offset(lx * cos(r) - ly * sin(r), lx * sin(r) + ly * cos(r))
     }
 
+    fun corner(sx: Float, sy: Float): Offset = localPoint(sx * width / 2, sy * height / 2)
+
     val corners get() = listOf(corner(-1f, -1f), corner(1f, -1f), corner(1f, 1f), corner(-1f, 1f))
+}
+
+private fun maskBoxOf(mp: MaskPlacement, frame: Size): Box {
+    val shortSide = min(frame.width, frame.height)
+    val cx = frame.width / 2f + (mp.x * frame.width).toFloat()
+    val cy = frame.height / 2f + (mp.y * frame.height).toFloat()
+    val w = max(24f, (mp.width * shortSide * mp.scale).toFloat())
+    val h = max(24f, (mp.height * shortSide * mp.scale).toFloat())
+    return Box(Offset(cx, cy), w, h, mp.rotation.toFloat())
 }
 
 /**
@@ -132,14 +203,15 @@ private fun boxOf(view: ProjectView, clip: Clip, placement: Placement, frame: Si
 }
 
 private enum class Grip { None, Body, Corner }
+private enum class MaskGrip { None, Body, WidthRight, HeightBottom, ScaleCorner, RotateStem }
 
 /**
  * Editing on the preview: tap a title, picture or overlay to select it;
  * one finger drags it, two pinch and turn it, a corner handle scales and
- * turns it about its centre. It snaps to the frame's centre lines (and to
- * square turns) with guides and a tick; the safe area shows while it moves.
- * The change is drawn here as it happens and written once, as the gesture
- * ends, through [onCommit]. A double tap on a title edits its words.
+ * turns it about its centre. When [maskEditing] is true and the selected
+ * clip has a mask, interactive mask handles let the user drag to move,
+ * pull right/bottom handles to resize width/height, pull the corner to
+ * scale, or pull the top stem (or pinch/twist with two fingers) to rotate.
  */
 @Composable
 fun PreviewOverlay(
@@ -152,17 +224,22 @@ fun PreviewOverlay(
     onCommit: (clipId: String, placement: Placement) -> Unit,
     onEditText: (clipId: String) -> Unit,
     modifier: Modifier = Modifier,
+    maskEditing: Boolean = false,
+    onCommitMask: (clipId: String, masks: JSONArray) -> Unit = { _, _ -> },
 ) {
     val haptics = LocalHapticFeedback.current
     var live by remember { mutableStateOf<Pair<String, Placement>?>(null) }
+    var liveMask by remember { mutableStateOf<Pair<String, MaskPlacement>?>(null) }
     var guides by remember { mutableStateOf(Pair(false, false)) }
     var moving by remember { mutableStateOf(false) }
     val currentView by rememberUpdatedState(view)
     val currentBounds by rememberUpdatedState(bounds)
     val currentPosition by rememberUpdatedState(position)
     val currentSelected by rememberUpdatedState(selected)
+    val currentMaskEditing by rememberUpdatedState(maskEditing)
     val select by rememberUpdatedState(onSelect)
     val commit by rememberUpdatedState(onCommit)
+    val commitMask by rememberUpdatedState(onCommitMask)
     val editText by rememberUpdatedState(onEditText)
     val rotateGlyph = rememberVectorPainter(ConcatIcons.Rotate)
     val appear = remember { Animatable(0f) }
@@ -173,6 +250,8 @@ fun PreviewOverlay(
     // The document caught up with what was drawn: let the live copy go.
     val committed = view.clip(live?.first)?.let { Placement.of(it) }
     LaunchedEffect(committed) { if (!moving) live = null }
+    val committedMask = view.clip(liveMask?.first)?.masks?.firstOrNull()?.toString()
+    LaunchedEffect(committedMask, maskEditing) { if (!moving) liveMask = null }
 
     fun visible(clips: List<Clip>, at: Double) = clips.filter { it.placeable && at >= it.start && at < it.end }
 
@@ -198,11 +277,135 @@ fun PreviewOverlay(
                 val frame = Size(size.width.toFloat(), size.height.toFloat())
                 val v = currentView
                 val chosen = v.clip(currentSelected)?.takeIf { it.placeable && currentPosition >= it.start && currentPosition < it.end }
-                val handleReach = 24.dp.toPx()
+                val handleReach = 26.dp.toPx()
+                val stemLen = 30.dp.toPx()
+
+                // --- Interactive Mask Editing Mode ---
+                val activeMask = if (currentMaskEditing && chosen != null) {
+                    liveMask?.takeIf { it.first == chosen.id }?.second ?: chosen.masks.firstOrNull()?.let(MaskPlacement::from)
+                } else null
+                if (activeMask != null && chosen != null) {
+                    val mBox = maskBoxOf(activeMask, frame)
+                    val rotateHandle = mBox.localPoint(0f, -mBox.height / 2f - stemLen)
+                    val rightHandle = mBox.localPoint(mBox.width / 2f, 0f)
+                    val bottomHandle = mBox.localPoint(0f, mBox.height / 2f)
+                    val cornerHandle = mBox.corner(1f, 1f)
+                    val mGrip = when {
+                        (rotateHandle - down.position).getDistance() < handleReach -> MaskGrip.RotateStem
+                        activeMask.shape != "linear" && activeMask.shape != "mirror" && (rightHandle - down.position).getDistance() < handleReach -> MaskGrip.WidthRight
+                        activeMask.shape != "linear" && (bottomHandle - down.position).getDistance() < handleReach -> MaskGrip.HeightBottom
+                        activeMask.shape != "linear" && (cornerHandle - down.position).getDistance() < handleReach -> MaskGrip.ScaleCorner
+                        else -> MaskGrip.Body
+                    }
+                    down.consume()
+                    val startMp = activeMask
+                    var nowMp = startMp
+                    val startCentre = mBox.centre
+                    val grabbed = down.position - startCentre
+                    var travelled = 0f
+                    var twoFingers = false
+                    val snapPx = 8.dp.toPx()
+                    var snapped = Pair(false, false)
+                    val shortSide = max(1f, min(frame.width, frame.height))
+                    moving = true
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size > 1) twoFingers = true
+                        var nextX = nowMp.x
+                        var nextY = nowMp.y
+                        var nextW = nowMp.width
+                        var nextH = nowMp.height
+                        var nextScale = nowMp.scale
+                        var nextRot = nowMp.rotation
+
+                        if (pressed.size > 1) {
+                            nextScale = (nowMp.scale * event.calculateZoom()).coerceIn(0.1, 3.0)
+                            nextRot = normaliseDeg(nowMp.rotation + event.calculateRotation())
+                            val pan = event.calculatePan()
+                            nextX = (nowMp.x + pan.x / frame.width).coerceIn(-0.9, 0.9)
+                            nextY = (nowMp.y + pan.y / frame.height).coerceIn(-0.9, 0.9)
+                            travelled += pan.getDistance() + 18f
+                        } else {
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: pressed.first()
+                            travelled = max(travelled, (change.position - down.position).getDistance())
+                            when (mGrip) {
+                                MaskGrip.RotateStem -> {
+                                    val v0 = change.position - startCentre
+                                    var deg = atan2(v0.y, v0.x) * 180.0 / PI + 90.0
+                                    deg = normaliseDeg(deg)
+                                    val step45 = (deg / 45.0).roundToInt() * 45.0
+                                    if (abs(deg - step45) < 4.5) deg = step45
+                                    nextRot = normaliseDeg(deg)
+                                }
+                                MaskGrip.WidthRight -> {
+                                    val local = mBox.unrotate(change.position)
+                                    val desiredPx = max(20f, abs(local.x) * 2f)
+                                    nextW = (desiredPx / (shortSide * startMp.scale)).coerceIn(0.05, 2.0)
+                                }
+                                MaskGrip.HeightBottom -> {
+                                    val local = mBox.unrotate(change.position)
+                                    val desiredPx = max(20f, abs(local.y) * 2f)
+                                    nextH = (desiredPx / (shortSide * startMp.scale)).coerceIn(0.05, 2.0)
+                                }
+                                MaskGrip.ScaleCorner -> {
+                                    val from = down.position - startCentre
+                                    val to = change.position - startCentre
+                                    nextScale = (startMp.scale * to.getDistance() / max(1f, from.getDistance())).coerceIn(0.1, 3.0)
+                                    var deg = startMp.rotation + (atan2(to.y, to.x) - atan2(from.y, from.x)) * 180.0 / PI
+                                    deg = normaliseDeg(deg)
+                                    val step45 = (deg / 45.0).roundToInt() * 45.0
+                                    if (abs(deg - step45) < 4.0) deg = step45
+                                    nextRot = normaliseDeg(deg)
+                                }
+                                else -> {
+                                    var centre = change.position - grabbed
+                                    val snapX = abs(centre.x - frame.width / 2f) < snapPx
+                                    val snapY = abs(centre.y - frame.height / 2f) < snapPx
+                                    if (snapX) centre = Offset(frame.width / 2f, centre.y)
+                                    if (snapY) centre = Offset(centre.x, frame.height / 2f)
+                                    if ((snapX && !snapped.first) || (snapY && !snapped.second)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    snapped = Pair(snapX, snapY)
+                                    nextX = ((centre.x - frame.width / 2f) / frame.width).toDouble().coerceIn(-0.9, 0.9)
+                                    nextY = ((centre.y - frame.height / 2f) / frame.height).toDouble().coerceIn(-0.9, 0.9)
+                                }
+                            }
+                        }
+
+                        if (twoFingers) {
+                            val step45 = (nextRot / 45.0).roundToInt() * 45.0
+                            if (abs(nextRot - step45) < 4.0) nextRot = normaliseDeg(step45)
+                        }
+
+                        nowMp = startMp.copy(
+                            x = nextX,
+                            y = nextY,
+                            width = nextW,
+                            height = nextH,
+                            scale = nextScale,
+                            rotation = nextRot,
+                        )
+                        if (travelled > viewConfiguration.touchSlop * 0.5f) {
+                            liveMask = chosen.id to nowMp
+                            guides = snapped
+                        }
+                        event.changes.forEach { it.consume() }
+                    }
+                    moving = false
+                    guides = Pair(false, false)
+                    if (travelled > viewConfiguration.touchSlop * 0.5f) {
+                        liveMask = chosen.id to nowMp
+                        commitMask(chosen.id, nowMp.applyTo(chosen.masks))
+                    }
+                    return@awaitEachGesture
+                }
+
+                // --- Standard Clip Placement Mode ---
                 var grip = Grip.None
                 var target: Clip? = null
-                // A title or overlay under the finger wins over the main
-                // picture behind it, even while that picture is selected.
                 val hit = hitTest(down.position, frame)
                 val over = hit?.takeIf { it.id != chosen?.id && it.trackId != mainTrackId }
                 if (chosen != null) {
@@ -219,7 +422,6 @@ fun PreviewOverlay(
                 }
                 val clip = target
                 if (clip == null) {
-                    // Nothing here: a tap clears the selection.
                     var tapped = true
                     while (true) {
                         val event = awaitPointerEvent()
@@ -269,7 +471,6 @@ fun PreviewOverlay(
                         centre = change.position - grabbed
                         travelled = max(travelled, (change.position - down.position).getDistance())
                     }
-                    // Snap the centre to the frame's middle lines, and square turns.
                     val snapX = abs(centre.x - frame.width / 2) < snapPx
                     val snapY = abs(centre.y - frame.height / 2) < snapPx
                     if (snapX) centre = Offset(frame.width / 2, centre.y)
@@ -296,7 +497,6 @@ fun PreviewOverlay(
                     live = clip.id to now
                     commit(clip.id, now)
                 } else {
-                    // A tap; two on one title edit its words.
                     val time = down.uptimeMillis
                     if (clip.kind == ClipKind.Text && lastTap.first == clip.id && time - lastTap.second < viewConfiguration.doubleTapTimeoutMillis + 100) {
                         editText(clip.id)
@@ -311,7 +511,6 @@ fun PreviewOverlay(
         val frame = size
         val stroke = 1.5.dp.toPx()
         if (moving) {
-            // The safe area, and the centre guides when snapped.
             val insetX = frame.width * 0.06f
             val insetY = frame.height * 0.08f
             drawRect(
@@ -324,6 +523,84 @@ fun PreviewOverlay(
             if (guides.second) drawLine(ConcatColors.accent, Offset(0f, frame.height / 2), Offset(frame.width, frame.height / 2), 1.5.dp.toPx())
         }
         val clip = view.clip(selected)?.takeIf { it.placeable && position >= it.start && position < it.end } ?: return@Canvas
+
+        // Draw Interactive Mask Handles when Mask Panel is open and a mask is active
+        val maskState = if (maskEditing) {
+            liveMask?.takeIf { it.first == clip.id }?.second ?: clip.masks.firstOrNull()?.let(MaskPlacement::from)
+        } else null
+        if (maskState != null) {
+            val mBox = maskBoxOf(maskState, frame)
+            val stemLen = 30.dp.toPx()
+            rotate(mBox.degrees, mBox.centre) {
+                val left = mBox.centre.x - mBox.width / 2f
+                val top = mBox.centre.y - mBox.height / 2f
+                val shapePath = Path().apply {
+                    when (maskState.shape) {
+                        "circle" -> addOval(Rect(left, top, left + mBox.width, top + mBox.height))
+                        "rectangle" -> {
+                            val r = (maskState.roundness.toFloat().coerceIn(0f, 1f)) * min(mBox.width, mBox.height) * 0.5f
+                            addRoundRect(RoundRect(left, top, left + mBox.width, top + mBox.height, CornerRadius(r, r)))
+                        }
+                        "linear" -> {
+                            moveTo(mBox.centre.x - frame.width, mBox.centre.y)
+                            lineTo(mBox.centre.x + frame.width, mBox.centre.y)
+                        }
+                        "mirror" -> {
+                            moveTo(mBox.centre.x - frame.width, top)
+                            lineTo(mBox.centre.x + frame.width, top)
+                            moveTo(mBox.centre.x - frame.width, top + mBox.height)
+                            lineTo(mBox.centre.x + frame.width, top + mBox.height)
+                        }
+                        else -> addRect(Rect(left, top, left + mBox.width, top + mBox.height))
+                    }
+                }
+                drawPath(shapePath, Color.Black.copy(alpha = 0.5f), style = Stroke(stroke + 2.5.dp.toPx()))
+                drawPath(shapePath, ConcatColors.accent, style = Stroke(stroke + 0.5.dp.toPx()))
+
+                // Rotation stem line above top edge
+                val stemStart = Offset(mBox.centre.x, top)
+                val stemEnd = Offset(mBox.centre.x, top - stemLen)
+                drawLine(Color.Black.copy(alpha = 0.5f), stemStart, stemEnd, 3.dp.toPx())
+                drawLine(ConcatColors.accent, stemStart, stemEnd, 1.5.dp.toPx())
+
+                // Center crosshair dot
+                drawCircle(Color.Black.copy(alpha = 0.45f), 5.dp.toPx(), mBox.centre)
+                drawCircle(ConcatColors.accent, 3.5.dp.toPx(), mBox.centre)
+            }
+
+            // Rotation handle (top stem)
+            val rotHandle = mBox.localPoint(0f, -mBox.height / 2f - stemLen)
+            val rr = 12.dp.toPx()
+            drawCircle(Color.Black.copy(alpha = 0.4f), rr + 1.5.dp.toPx(), rotHandle)
+            drawCircle(ConcatColors.accent, rr, rotHandle)
+            val g = 14.dp.toPx()
+            translate(rotHandle.x - g / 2f, rotHandle.y - g / 2f) {
+                rotate(mBox.degrees, Offset(g / 2f, g / 2f)) {
+                    with(rotateGlyph) { draw(Size(g, g), colorFilter = ColorFilter.tint(ConcatColors.onAccent)) }
+                }
+            }
+
+            // Width handle (right edge) & Height handle (bottom edge) & Scale corner handle
+            if (maskState.shape != "linear" && maskState.shape != "mirror") {
+                val rH = mBox.localPoint(mBox.width / 2f, 0f)
+                drawCircle(Color.Black.copy(alpha = 0.4f), 9.dp.toPx(), rH)
+                drawCircle(Color.White, 7.5.dp.toPx(), rH)
+                drawCircle(ConcatColors.accent, 3.5.dp.toPx(), rH)
+            }
+            if (maskState.shape != "linear") {
+                val bH = mBox.localPoint(0f, mBox.height / 2f)
+                drawCircle(Color.Black.copy(alpha = 0.4f), 9.dp.toPx(), bH)
+                drawCircle(Color.White, 7.5.dp.toPx(), bH)
+                drawCircle(ConcatColors.accent, 3.5.dp.toPx(), bH)
+
+                val cH = mBox.corner(1f, 1f)
+                drawCircle(Color.Black.copy(alpha = 0.4f), 9.dp.toPx(), cH)
+                drawCircle(ConcatColors.accent, 7.5.dp.toPx(), cH)
+            }
+            return@Canvas
+        }
+
+        // Standard Clip Transform Box
         val placement = live?.takeIf { it.first == clip.id }?.second ?: Placement.of(clip)
         val box = boxOf(view, clip, placement, frame, bounds)
         val alpha = appear.value
@@ -341,7 +618,6 @@ fun PreviewOverlay(
             drawCircle(Color.Black.copy(alpha = 0.3f * alpha), 7.dp.toPx(), corner)
             drawCircle(Color.White.copy(alpha = alpha), 6.dp.toPx(), corner)
         }
-        // The bottom-right handle scales and turns: lime, with the turn mark.
         val handle = corners[2]
         val r = 12.dp.toPx()
         drawCircle(Color.Black.copy(alpha = 0.3f * alpha), r + 1.dp.toPx(), handle)

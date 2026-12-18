@@ -1,0 +1,12 @@
+id = "concat.luxury-serif"
+name = "Luxury Serif"
+language = "Latin"
+order = 8
+
+[style]
+content = "Elegance"
+fontFamily = "Playfair Display"
+fontWeight = 400
+fontSize = 0.115
+color = "#faf6ee"
+shadow = true

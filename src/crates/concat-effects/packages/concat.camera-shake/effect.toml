@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.camera-shake"
+name = "Camera Shake"
+kind = "transition"
+category = "Glitch"
+order = 3
+description = "High-energy impact camera shake with chromatic split peaking across the cut."
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 65
+step = 1
+unit = "%"
+
+[transition]
+entry = "effect.wgsl"
+xfade = "fadefast"
+fallback = "cross-fade"

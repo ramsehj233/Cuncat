@@ -7,11 +7,15 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import app.concat.editor.ui.editor.FontCatalog
 import java.io.File
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -36,6 +40,7 @@ class FakeEngineBridge(context: Context) : EngineBridge {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val events: SharedFlow<String> = _events
 
+    internal val appContext: Context = context.applicationContext
     private val config = File(context.filesDir, "config").apply { mkdirs() }
     private val recentsFile = File(config, "fake-recents.json")
     private val sessions = HashMap<String, Session>()
@@ -113,6 +118,11 @@ class FakeEngineBridge(context: Context) : EngineBridge {
         "shapes.list" -> JSONArray().apply {
             for (id in stickerIds) put(JSONObject().put("id", id).put("style", JSONObject().put("kind", id).put("fill", "#ffffff").put("width", 0.35)))
         }
+        "fonts.list" -> JSONArray(FontCatalog.familyNames(appContext))
+        "clips.stabilizeAnalyse" -> analyseStabilize(request)
+        "stabilize.cancel" -> JSONObject().also { cancelled += request.getString("job") }
+        "clips.cutoutAnalyse" -> analyseCutout(request)
+        "cutout.cancel" -> JSONObject().also { cancelled += request.getString("job") }
         "clips.bounds" -> session(request).let { session -> fakeBounds(session) }
         "models.download" -> modelsDownload(request.getString("kind"), request.getString("id"))
         "models.delete" -> JSONObject().also { setDownloaded(request.getString("id"), false) }
@@ -206,8 +216,8 @@ class FakeEngineBridge(context: Context) : EngineBridge {
         if (width <= 0 && height <= 0) { width = frameWidth / 4; height = frameHeight / 4 }
         if (width <= 0) width = (height * frameWidth.toDouble() / frameHeight).toInt()
         if (height <= 0) height = (width * frameHeight.toDouble() / frameWidth).toInt()
-        val bitmap = android.graphics.Bitmap.createBitmap(width.coerceIn(8, 2048), height.coerceIn(8, 2048), android.graphics.Bitmap.Config.ARGB_8888)
-        FakeFrame.paint(Canvas(bitmap), view, request.optDouble("time", 0.0), showClock = false)
+        val bitmap = android.graphics.Bitmap.createBitmap(width.coerceIn(8, 4096), height.coerceIn(8, 4096), android.graphics.Bitmap.Config.ARGB_8888)
+        FakeFrame.paint(Canvas(bitmap), view, request.optDouble("time", 0.0), showClock = false, context = appContext)
         val bytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         val output = request.optString("output").takeIf { !request.isNull("output") && it.isNotEmpty() }
         return if (output != null) {
@@ -462,6 +472,46 @@ class FakeEngineBridge(context: Context) : EngineBridge {
             }
             send(JSONObject().put("event", "reverse.done").put("file", File(path, "cache/reversed-$clipId.mp4").absolutePath)
                 .put("sourceStart", sourceStart).put("covered", covered))
+        }
+        return JSONObject().put("job", job).put("path", path).put("output", "")
+    }
+
+    /** `clips.stabilizeAnalyse`: simulates measuring camera shake in the background. */
+    private fun analyseStabilize(request: JSONObject): JSONObject {
+        val session = session(request)
+        val job = "j${nextJob++}"
+        val path = session.path
+        thread(name = "fake-stabilize-$job") {
+            fun send(event: JSONObject) = _events.tryEmit(event.put("job", job).put("path", path).toString())
+            for (step in 1..20) {
+                if (synchronized(this) { cancelled.remove(job) }) {
+                    send(JSONObject().put("event", "stabilize.failed").put("error", JSONObject().put("code", "cancelled").put("message", "Cancelled.")))
+                    return@thread
+                }
+                send(JSONObject().put("event", "stabilize.progress").put("fraction", step / 20.0))
+                Thread.sleep(45)
+            }
+            send(JSONObject().put("event", "stabilize.done"))
+        }
+        return JSONObject().put("job", job).put("path", path).put("output", "")
+    }
+
+    /** `clips.cutoutAnalyse`: simulates generating a foreground cutout matte in the background. */
+    private fun analyseCutout(request: JSONObject): JSONObject {
+        val session = session(request)
+        val job = "j${nextJob++}"
+        val path = session.path
+        thread(name = "fake-cutout-$job") {
+            fun send(event: JSONObject) = _events.tryEmit(event.put("job", job).put("path", path).toString())
+            for (step in 1..20) {
+                if (synchronized(this) { cancelled.remove(job) }) {
+                    send(JSONObject().put("event", "cutout.failed").put("error", JSONObject().put("code", "cancelled").put("message", "Cancelled.")))
+                    return@thread
+                }
+                send(JSONObject().put("event", "cutout.progress").put("fetching", step <= 4).put("fraction", step / 20.0))
+                Thread.sleep(50)
+            }
+            send(JSONObject().put("event", "cutout.done"))
         }
         return JSONObject().put("job", job).put("path", path).put("output", "")
     }
@@ -779,6 +829,8 @@ class FakeEngineBridge(context: Context) : EngineBridge {
                 if (patch.has("volume")) clip.put("volume", max(0.0, patch.getDouble("volume")))
                 if (patch.has("name")) clip.put("name", patch.getString("name"))
                 if (patch.has("opacity")) clip.put("opacity", patch.getDouble("opacity").coerceIn(0.0, 1.0))
+                if (patch.has("blend")) clip.put("blend", patch.optString("blend", "normal"))
+                for (axis in listOf("stretchX", "stretchY")) if (patch.has(axis)) clip.put(axis, patch.optDouble(axis, 1.0))
                 for (flag in listOf("muted", "flipH", "flipV")) if (patch.has(flag)) clip.put(flag, patch.getBoolean(flag))
                 for (fade in listOf("fadeIn", "fadeOut")) if (patch.has(fade)) clip.put(fade, max(0.0, patch.getDouble(fade)))
                 for (chain in listOf("videoEffects", "filters")) {
@@ -866,6 +918,18 @@ class FakeEngineBridge(context: Context) : EngineBridge {
             }
             "setTimelineBackground" -> {
                 timeline.put("background", command.getJSONObject("background"))
+                null
+            }
+            "setClipStabilize" -> {
+                val clip = clip(command.getString("clipId")) ?: return null
+                val stabilize = command.optJSONObject("stabilize")
+                if (stabilize == null) clip.remove("stabilize") else clip.put("stabilize", JSONObject(stabilize.toString()))
+                null
+            }
+            "setClipCutout" -> {
+                val clip = clip(command.getString("clipId")) ?: return null
+                val cutout = command.optJSONObject("cutout")
+                if (cutout == null) clip.remove("cutout") else clip.put("cutout", JSONObject(cutout.toString()))
                 null
             }
             else -> throw Refusal("invalid", "the in-memory engine does not apply $op")
@@ -1001,25 +1065,112 @@ private object FakeCatalogue {
             .put("params", JSONArray().apply { params.forEach { put(it) } })
 
     private val all: List<JSONObject> by lazy {
+        fun filter(id: String, name: String, category: String, description: String) =
+            pkg(id, name, "filter", category, description, param("intensity", "Intensity", 0.0, 100.0, 100.0, 1.0, "%"))
+        fun transition(id: String, name: String, category: String, description: String, vararg params: JSONObject) =
+            pkg(id, name, "transition", category, description, *params)
         listOf(
+            // Video effects
             pkg("concat.blur", "Blur", "effect", "Blur", "Softens the picture.", param("radius", "Radius", 0.0, 50.0, 8.0, 1.0, "px")),
             pkg("concat.zoom-blur", "Zoom blur", "effect", "Blur", "Streaks out from the centre.", param("amount", "Amount", 0.0, 1.0, 0.4)),
             pkg("concat.glow", "Glow", "effect", "Light", "A bloom around bright parts.", param("strength", "Strength", 0.0, 2.0, 0.8), param("threshold", "Threshold", 0.0, 1.0, 0.6)),
             pkg("concat.vignette", "Vignette", "effect", "Light", "Darkens the corners.", param("amount", "Amount", 0.0, 1.0, 0.5), param("softness", "Softness", 0.0, 1.0, 0.5)),
             pkg("concat.shake", "Shake", "effect", "Motion", "A hand-held wobble.", param("strength", "Strength", 0.0, 1.0, 0.3), param("speed", "Speed", 0.1, 10.0, 2.0, 0.1, "Hz")),
             pkg("concat.pixelate", "Pixelate", "effect", "Stylize", "Big square pixels.", param("size", "Size", 1.0, 100.0, 12.0, 1.0, "px", "int")),
-            pkg("concat.warm", "Warm", "filter", "Colour", "A golden cast.", param("intensity", "Intensity", 0.0, 1.0, 0.7)),
-            pkg("concat.cool", "Cool", "filter", "Colour", "A blue cast.", param("intensity", "Intensity", 0.0, 1.0, 0.7)),
-            pkg("concat.mono", "Mono", "filter", "Black and white", "No colour.", param("intensity", "Intensity", 0.0, 1.0, 1.0)),
-            pkg("concat.noir", "Noir", "filter", "Black and white", "Hard contrast, no colour.", param("intensity", "Intensity", 0.0, 1.0, 1.0)),
-            pkg("concat.vintage", "Vintage", "filter", "Film", "Faded, warm film.", param("intensity", "Intensity", 0.0, 1.0, 0.8)),
+            pkg("concat.chroma-key", "Chroma Key", "effect", "Cutout", "Keys out a green or blue screen.",
+                param("strength", "Strength", 50.0, 200.0, 100.0, 1.0, "%"),
+                param("shadows", "Shadows", 0.0, 90.0, 50.0, 1.0, "%"),
+                param("feather", "Edge softness", 0.0, 8.0, 0.0, 0.5, "px"),
+                param("spill", "Spill", 0.0, 100.0, 100.0, 1.0, "%"),
+            ),
+            // 45 Premium & classic filters (CapCut-inspired + cinema + film + colour)
+            filter("concat.hd-4k", "4K", "Premium", "Crisp 4K clarity with micro-contrast, deep shadows, and punchy colour."),
+            filter("concat.dracula", "Dracula", "Premium", "Gothic dark crimson and deep indigo mood with crushed blacks."),
+            filter("concat.low-exposure", "Low Exposure", "Premium", "Moody underexposed cinematic grade with soft highlight roll-off."),
+            filter("concat.sicily", "Sicily", "Premium", "Sun-drenched Mediterranean amber warmth with soft azure shadows."),
+            filter("concat.oppenheimer", "Oppenheimer", "Premium", "Scorched desert amber highlights and stark cold steel-slate shadows."),
+            filter("concat.orange-green", "Orange Green", "Premium", "Signature CapCut orange-and-emerald cinematic split tone."),
+            filter("concat.fuji", "Fuji", "Premium", "Classic Fujifilm Classic Chrome look with cool emerald greens and creamy tones."),
+            filter("concat.warm", "Warm", "Colour", "A rich golden sunlit cast."),
+            filter("concat.clear", "Clear", "Premium", "Bright airy clarity that lifts shadows and purifies skin tones."),
+            filter("concat.misty", "Misty", "Premium", "Dreamy atmospheric haze with faded blacks and cool silver tint."),
+            filter("concat.burgundy", "Burgundy", "Premium", "Deep wine-red cinematic shadows with warm rosy highlights."),
+            filter("concat.black-forest", "Black Forest", "Premium", "Dark moody pine emerald shadows with muted earth tones."),
+            filter("concat.miami", "Miami", "Premium", "Vibrant neon pink and turquoise sunset pop."),
+            filter("concat.tokyo", "Tokyo", "Premium", "Neon night street grade with cool electric cyan and magenta accents."),
+            filter("concat.paris", "Paris", "Premium", "Soft romantic blush warmth with gentle pastel highlights."),
+            filter("concat.portra", "Portra", "Film", "Kodak Portra 400 natural portrait warmth with silky skin tones."),
+            filter("concat.dark-academia", "Dark Academia", "Premium", "Rich espresso shadows, muted gold highlights, and vintage contrast."),
+            filter("concat.vibrant-hd", "Vibrant HD", "Premium", "Ultra-vivid social-ready colour boost with crisp dynamic range."),
+            filter("concat.pastel-peach", "Pastel Peach", "Premium", "Soft creamy peach glow with delicate low-contrast highlights."),
+            filter("concat.teal-orange", "Teal & Orange", "Cinema", "Blockbuster cyan shadows balanced with warm amber skin tones."),
+            filter("concat.bleach-bypass", "Bleach Bypass", "Cinema", "Silver-retained harsh contrast with desaturated shadows."),
+            filter("concat.blockbuster", "Blockbuster", "Cinema", "High-impact theatrical S-curve and cool shadow density."),
+            filter("concat.day-for-night", "Day for Night", "Cinema", "Deep moonlight blue conversion for dramatic night scenes."),
+            filter("concat.golden-hour", "Golden Hour", "Warm", "Late-afternoon honey sunlight across highlights and midtones."),
+            filter("concat.sunset", "Sunset", "Warm", "Glowing coral and amber evening horizon tones."),
+            filter("concat.autumn", "Autumn", "Warm", "Rich rust, amber, and copper seasonal foliage warmth."),
+            filter("concat.desert", "Desert", "Warm", "Dry ochre sand tones with bleached bright highlights."),
+            filter("concat.cool", "Cool", "Colour", "Clean crisp steel-blue cast."),
+            filter("concat.arctic", "Arctic", "Cool", "Icy glacial cyan highlights and crisp blue shadows."),
+            filter("concat.moonlight", "Moonlight", "Cool", "Silvery indigo twilight atmosphere."),
+            filter("concat.underwater", "Underwater", "Cool", "Deep ocean turquoise tint with gentle contrast."),
+            filter("concat.kodachrome", "Kodachrome", "Film", "Iconic slide-film reds, warm yellows, and deep blacks."),
+            filter("concat.cinestill", "CineStill", "Film", "Tungsten night film with cool blues and warm highlights."),
+            filter("concat.vintage", "Vintage", "Film", "Faded warm retro film with lifted shadows."),
+            filter("concat.polaroid", "Polaroid", "Film", "Instant-print soft warmth and creamy lifted shadows."),
+            filter("concat.retro", "Retro", "Film", "70s faded amber and teal nostalgic tone."),
+            filter("concat.faded-film", "Faded Film", "Film", "Matte lifted blacks with understated colour saturation."),
+            filter("concat.sepia", "Sepia", "Film", "Classic archival brown monochrome toning."),
+            filter("concat.bw", "B&W", "B&W", "Balanced classic monochrome conversion."),
+            filter("concat.noir", "Noir", "B&W", "High-contrast dramatic black and white."),
+            filter("concat.silver", "Silver", "B&W", "Luminous fine-art silver gelatin monochrome."),
+            filter("concat.cyberpunk", "Cyberpunk", "Stylize", "Futuristic electric magenta and cyan neon grade."),
+            filter("concat.vaporwave", "Vaporwave", "Stylize", "Dreamy retro violet and pink synthwave palette."),
+            filter("concat.dreamy", "Dreamy", "Stylize", "Soft ethereal pastel lift and glowing highlights."),
+            filter("concat.vivid", "Vivid", "Colour", "Clean punchy saturation and crisp contrast."),
+            // Audio effects (including CapCut-style noise reduction & voice cleanup)
+            pkg("concat.denoise", "Noise Reduction", "audio", "Clean", "Takes the hum and hiss out from under the voice.", param("strength", "Strength", 0.0, 100.0, 50.0, 1.0, "%")),
+            pkg("concat.enhance-voice", "Enhance Voice", "audio", "Clean", "Clears the room out of a recording: rumble, hiss, and uneven level.", param("amount", "Amount", 0.0, 100.0, 60.0, 1.0, "%")),
+            pkg("concat.loudness", "Normalize Loudness", "audio", "Clean", "Brings the whole clip to broadcast loudness.", param("target", "Target", -30.0, -12.0, -23.0, 1.0, "dB")),
             pkg("concat.echo", "Echo", "audio", "Space", "Repeats the sound.", param("delay", "Delay", 0.05, 1.0, 0.3, 0.01, "s"), param("feedback", "Feedback", 0.0, 0.9, 0.4)),
             pkg("concat.reverb", "Reverb", "audio", "Space", "A room around the sound.", param("mix", "Mix", 0.0, 1.0, 0.3)),
-            pkg("concat.cross-fade", "Cross fade", "transition", "Basic", "One picture dissolves into the next."),
-            pkg("concat.dip-black", "Dip to black", "transition", "Basic", "Down to black and back up."),
-            pkg("concat.push", "Push", "transition", "Slide", "The next shot pushes this one out.", param("angle", "Direction", 0.0, 360.0, 0.0, 90.0, "°")),
-            pkg("concat.wipe", "Wipe", "transition", "Slide", "A line sweeps across.", param("softness", "Softness", 0.0, 1.0, 0.1)),
-            pkg("concat.zoom", "Zoom", "transition", "Zoom", "Punches into the next shot.", param("amount", "Amount", 0.0, 1.0, 0.5)),
+            // 35 Transitions (Fade to Black + 12 new dynamic transitions + classic suite)
+            transition("concat.fade-black", "Fade to Black", "Fade", "Smoothly fades through pure black into the next clip."),
+            transition("concat.fade-white", "Fade to White", "Fade", "Bright flash dissolve through white into the next clip."),
+            transition("concat.cross-dissolve", "Cross Dissolve", "Fade", "One picture dissolves smoothly into the next."),
+            transition("concat.black-flash", "Black Flash", "Fade", "Snappy strobe dip to black for beat-synced edits."),
+            transition("concat.pull-in", "Pull In", "Camera", "Dynamic camera zoom-in pull into the incoming clip."),
+            transition("concat.pull-out", "Pull Out", "Camera", "Dynamic camera zoom-out pull back to reveal the next clip."),
+            transition("concat.camera-shake", "Camera Shake", "Camera", "High-energy kinetic camera jolt across the cut."),
+            transition("concat.cross-zoom", "Cross Zoom", "Zoom", "Smooth speed-ramped zoom blur straight into the next shot."),
+            transition("concat.zoom-in", "Zoom In", "Zoom", "Punches forward into the incoming clip."),
+            transition("concat.zoom-out", "Zoom Out", "Zoom", "Pulls back from the outgoing clip into the next."),
+            transition("concat.radial-blur-transition", "Radial Blur", "Blur", "Spinning radial motion blur across the cut."),
+            transition("concat.blur-dissolve", "Blur Dissolve", "Blur", "Blurs softly out and focuses into the next clip."),
+            transition("concat.burn-transition", "Film Burn", "Light", "Warm incandescent light-leak flare across the cut."),
+            transition("concat.flash", "Flash", "Light", "Crisp white camera flash across the cut."),
+            transition("concat.light-leak", "Light Leak", "Light", "Organic analog amber light leak wash."),
+            transition("concat.whip-pan", "Whip Pan", "Slide", "Fast motion-blurred whip pan to the next scene."),
+            transition("concat.push-left", "Push Left", "Slide", "Next shot pushes in from the right."),
+            transition("concat.push-right", "Push Right", "Slide", "Next shot pushes in from the left."),
+            transition("concat.push-up", "Push Up", "Slide", "Next shot pushes upward from the bottom."),
+            transition("concat.push-down", "Push Down", "Slide", "Next shot pushes downward from the top."),
+            transition("concat.slide-left", "Slide Left", "Slide", "Incoming clip slides over from the right."),
+            transition("concat.slide-right", "Slide Right", "Slide", "Incoming clip slides over from the left."),
+            transition("concat.split-horizontal", "Split Horizontal", "Wipe", "Outgoing clip splits apart horizontally like curtains."),
+            transition("concat.split-vertical", "Split Vertical", "Wipe", "Outgoing clip splits apart vertically."),
+            transition("concat.diamond-wipe", "Diamond Wipe", "Wipe", "Expanding diamond aperture reveals the next clip."),
+            transition("concat.diagonal-wipe", "Diagonal Wipe", "Wipe", "Crisp diagonal sweep reveals the incoming clip."),
+            transition("concat.wipe-left", "Wipe Left", "Wipe", "Clean wipe sweeping from right to left."),
+            transition("concat.wipe-right", "Wipe Right", "Wipe", "Clean wipe sweeping from left to right."),
+            transition("concat.wipe-up", "Wipe Up", "Wipe", "Clean wipe sweeping upward."),
+            transition("concat.wipe-down", "Wipe Down", "Wipe", "Clean wipe sweeping downward."),
+            transition("concat.circle-open", "Circle Open", "Shape", "Expanding iris circle reveals the next shot."),
+            transition("concat.circle-close", "Circle Close", "Shape", "Closing iris shrinks into the next shot."),
+            transition("concat.clock-wipe", "Clock Wipe", "Shape", "Radial clock-hand sweep reveals the incoming clip."),
+            transition("concat.wave-transition", "Wave", "Stylize", "Liquid wave ripple sweeps across the cut."),
+            transition("concat.glitch-cut", "Glitch Cut", "Stylize", "Digital RGB split glitch jump into the next clip."),
         )
     }
 
@@ -1103,7 +1254,7 @@ private class FakePreview(private val bridge: FakeEngineBridge, private val path
             return
         }
         try {
-            FakeFrame.paint(canvas, view, position(), showClock = true)
+            FakeFrame.paint(canvas, view, position(), showClock = true, context = bridge.appContext)
         } finally {
             try {
                 surface.unlockCanvasAndPost(canvas)
@@ -1121,9 +1272,89 @@ private class FakePreview(private val bridge: FakeEngineBridge, private val path
 internal object FakeFrame {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        textAlign = Paint.Align.CENTER
+    }
+    private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun parseHexRgba(hex: String, fallback: Int): Int {
+        val clean = hex.trim()
+        if (clean.isEmpty()) return fallback
+        return try {
+            if (clean.startsWith("#") && clean.length == 9) {
+                // Document uses #RRGGBBAA; Android Color.parseColor expects #AARRGGBB.
+                val rrggbb = clean.substring(1, 7)
+                val aa = clean.substring(7, 9)
+                Color.parseColor("#$aa$rrggbb")
+            } else {
+                Color.parseColor(clean)
+            }
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    private fun applyMaskClip(canvas: Canvas, frame: RectF, mask: JSONObject) {
+        val source = mask.optJSONObject("source") ?: return
+        val shape = source.optString("shape")
+        if (shape.isEmpty()) return
+        val shortSide = min(frame.width(), frame.height())
+        val mScale = mask.optDouble("scale", 1.0).toFloat().coerceIn(0.05f, 4f)
+        val mw = (source.optDouble("width", 0.66).takeIf { !it.isNaN() } ?: 0.66).toFloat() * shortSide * mScale
+        val mh = (source.optDouble("height", 0.66).takeIf { !it.isNaN() } ?: 0.66).toFloat() * shortSide * mScale
+        val mx = frame.centerX() + (mask.optDouble("x", 0.0).takeIf { !it.isNaN() } ?: 0.0).toFloat() * frame.width()
+        val my = frame.centerY() + (mask.optDouble("y", 0.0).takeIf { !it.isNaN() } ?: 0.0).toFloat() * frame.height()
+        val rot = (mask.optDouble("rotation", 0.0).takeIf { !it.isNaN() } ?: 0.0).toFloat()
+        val roundness = (source.optDouble("roundness", 0.0).takeIf { !it.isNaN() } ?: 0.0).toFloat().coerceIn(0f, 1f)
+        val invert = mask.optBoolean("invert", false)
+        val path = Path()
+        val rect = RectF(-mw / 2f, -mh / 2f, mw / 2f, mh / 2f)
+        when (shape) {
+            "circle" -> path.addOval(rect, Path.Direction.CW)
+            "rectangle" -> {
+                val r = roundness * min(mw, mh) * 0.5f
+                path.addRoundRect(rect, r, r, Path.Direction.CW)
+            }
+            "linear" -> path.addRect(-frame.width() * 2f, -frame.height() * 2f, frame.width() * 2f, 0f, Path.Direction.CW)
+            "mirror" -> path.addRect(-frame.width() * 2f, -mh / 2f, frame.width() * 2f, mh / 2f, Path.Direction.CW)
+            "star" -> {
+                val outerR = min(mw, mh) * 0.5f
+                val innerR = outerR * 0.42f
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) outerR else innerR
+                    val a = Math.toRadians((i * 36 - 90).toDouble())
+                    val px = (kotlin.math.cos(a) * r).toFloat()
+                    val py = (kotlin.math.sin(a) * r).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+            }
+            "heart" -> {
+                val r = min(mw, mh) * 0.5f
+                path.moveTo(0f, r * 0.85f)
+                path.cubicTo(-r * 1.2f, r * 0.1f, -r * 1.0f, -r * 0.9f, 0f, -r * 0.35f)
+                path.cubicTo(r * 1.0f, -r * 0.9f, r * 1.2f, r * 0.1f, 0f, r * 0.85f)
+                path.close()
+            }
+            else -> path.addOval(rect, Path.Direction.CW)
+        }
+        val m = android.graphics.Matrix().apply {
+            postRotate(rot)
+            postTranslate(mx, my)
+        }
+        path.transform(m)
+        if (invert) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) canvas.clipOutPath(path)
+        } else {
+            canvas.clipPath(path)
+        }
+    }
 
     @Synchronized
-    fun paint(canvas: Canvas, view: JSONObject?, at: Double, showClock: Boolean) {
+    fun paint(canvas: Canvas, view: JSONObject?, at: Double, showClock: Boolean, context: Context? = null) {
         canvas.drawColor(Color.rgb(14, 14, 16))
         val timeline = view?.optJSONObject("project")?.optJSONArray("timelines")?.optJSONObject(0)
         val video = timeline?.optJSONObject("video")
@@ -1138,11 +1369,7 @@ internal object FakeFrame {
         val background = timeline?.optJSONObject("background")
         fill.shader = null
         fill.color = when (background?.optString("kind")) {
-            "color" -> try {
-                Color.parseColor(background.optString("color"))
-            } catch (_: Exception) {
-                Color.BLACK
-            }
+            "color" -> parseHexRgba(background.optString("color"), Color.BLACK)
             "blur" -> Color.rgb(40, 44, 52)
             else -> Color.BLACK
         }
@@ -1159,29 +1386,98 @@ internal object FakeFrame {
             val scale = clip.optDouble("scale", 1.0).toFloat()
             val cx = frame.centerX() + clip.optDouble("offsetX", 0.0).toFloat() * frame.width()
             val cy = frame.centerY() + clip.optDouble("offsetY", 0.0).toFloat() * frame.height()
-            val opacity = (clip.optDouble("opacity", 1.0) * 255).toInt().coerceIn(0, 255)
+            val clipOpacity = clip.optDouble("opacity", 1.0).coerceIn(0.0, 1.0)
             canvas.save()
             canvas.rotate(clip.optDouble("rotation", 0.0).toFloat(), cx, cy)
             if (kind == "text") {
                 val style = clip.optJSONObject("text") ?: JSONObject()
-                text.textSize = (style.optDouble("fontSize", 0.09) * frame.height() * scale).toFloat().coerceAtLeast(4f)
-                text.typeface = if (style.optDouble("fontWeight", 700.0) >= 600) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
-                text.color = try {
-                    Color.parseColor(style.optString("color", "#ffffff"))
-                } catch (_: Exception) {
-                    Color.WHITE
+                val textOpacity = (clipOpacity * style.optDouble("opacity", 1.0).coerceIn(0.0, 1.0) * 255).toInt().coerceIn(0, 255)
+                val fontSize = (style.optDouble("fontSize", 0.09) * frame.height() * scale).toFloat().coerceAtLeast(4f)
+                val fontWeight = style.optDouble("fontWeight", 700.0)
+                val italic = style.optBoolean("italic", false)
+                val bold = fontWeight >= 600.0
+                val tfStyle = when {
+                    bold && italic -> Typeface.BOLD_ITALIC
+                    bold -> Typeface.BOLD
+                    italic -> Typeface.ITALIC
+                    else -> Typeface.NORMAL
                 }
-                text.alpha = opacity
-                text.setShadowLayer(text.textSize * 0.08f, 0f, text.textSize * 0.04f, Color.argb(160, 0, 0, 0))
-                val lines = style.optString("content").lines()
-                val lineHeight = text.textSize * 1.2f
-                var y = cy - lineHeight * (lines.size - 1) / 2f + text.textSize * 0.35f
+                val family = style.optString("fontFamily", "")
+                val customTf = if (context != null && family.isNotBlank()) FontCatalog.typeface(context, family) else null
+                val tf = if (customTf != null) Typeface.create(customTf, tfStyle) else Typeface.defaultFromStyle(tfStyle)
+
+                val align = when (style.optString("align", "center")) {
+                    "left" -> Paint.Align.LEFT
+                    "right" -> Paint.Align.RIGHT
+                    else -> Paint.Align.CENTER
+                }
+                text.textSize = fontSize
+                text.typeface = tf
+                text.textAlign = align
+                text.isUnderlineText = style.optBoolean("underline", false)
+                text.isStrikeThruText = style.optBoolean("strikethrough", false)
+                text.color = parseHexRgba(style.optString("color", "#ffffff"), Color.WHITE)
+                text.alpha = (Color.alpha(text.color) * textOpacity) / 255
+
+                val rawText = style.optString("content")
+                val cased = when (style.optString("textCase", "original")) {
+                    "upper" -> rawText.uppercase()
+                    "lower" -> rawText.lowercase()
+                    "sentence" -> rawText.lowercase().replaceFirstChar { it.uppercase() }
+                    else -> rawText
+                }
+                val lines = cased.lines().ifEmpty { listOf("") }
+                val lineHeight = fontSize * 1.2f
+                val maxWidth = lines.maxOf { text.measureText(it) }
+                val totalHeight = lineHeight * lines.size
+
+                val bgHex = style.optString("background", "")
+                if (bgHex.isNotBlank()) {
+                    val padX = fontSize * 0.45f
+                    val padY = fontSize * 0.28f
+                    val plateRect = when (align) {
+                        Paint.Align.LEFT -> RectF(cx - padX, cy - totalHeight / 2f - padY, cx + maxWidth + padX, cy + totalHeight / 2f + padY)
+                        Paint.Align.RIGHT -> RectF(cx - maxWidth - padX, cy - totalHeight / 2f - padY, cx + padX, cy + totalHeight / 2f + padY)
+                        else -> RectF(cx - maxWidth / 2f - padX, cy - totalHeight / 2f - padY, cx + maxWidth / 2f + padX, cy + totalHeight / 2f + padY)
+                    }
+                    val radius = (style.optDouble("backgroundRadius", 0.015) * frame.height()).toFloat().coerceAtLeast(0f)
+                    val bgColor = parseHexRgba(bgHex, Color.argb(180, 0, 0, 0))
+                    platePaint.color = bgColor
+                    platePaint.alpha = (Color.alpha(bgColor) * textOpacity) / 255
+                    canvas.drawRoundRect(plateRect, radius, radius, platePaint)
+                }
+
+                val strokeW = (style.optDouble("strokeWidth", 0.0) * frame.height() * scale).toFloat().coerceAtLeast(0f)
+                if (style.optBoolean("shadow", true)) {
+                    text.setShadowLayer(fontSize * 0.1f, 0f, fontSize * 0.05f, Color.argb((170 * textOpacity) / 255, 0, 0, 0))
+                } else {
+                    text.clearShadowLayer()
+                }
+                var y = cy - lineHeight * (lines.size - 1) / 2f + fontSize * 0.35f
+                if (strokeW > 0.5f) {
+                    strokePaint.textSize = fontSize
+                    strokePaint.typeface = tf
+                    strokePaint.textAlign = align
+                    strokePaint.strokeWidth = strokeW * 2f
+                    val sc = parseHexRgba(style.optString("strokeColor", "#000000"), Color.BLACK)
+                    strokePaint.color = sc
+                    strokePaint.alpha = (Color.alpha(sc) * textOpacity) / 255
+                }
                 for (line in lines) {
+                    if (strokeW > 0.5f) canvas.drawText(line, cx, y, strokePaint)
                     canvas.drawText(line, cx, y, text)
                     y += lineHeight
                 }
                 text.clearShadowLayer()
+                text.isUnderlineText = false
+                text.isStrikeThruText = false
+                text.textAlign = Paint.Align.CENTER
             } else {
+                val masks = clip.optJSONArray("masks")
+                if (masks != null && masks.length() > 0) {
+                    masks.optJSONObject(0)?.let { applyMaskClip(canvas, frame, it) }
+                }
+                val opacity = (clipOpacity * 255).toInt().coerceIn(0, 255)
                 val hue = (clip.optString("mediaId").hashCode() and 0xff) * 360f / 256f
                 val bw = frame.width() * scale
                 val bh = frame.height() * scale
@@ -1198,7 +1494,8 @@ internal object FakeFrame {
                 fill.alpha = 255
                 text.textSize = frame.height() * 0.028f
                 text.color = Color.argb(150, 255, 255, 255)
-                text.typeface = android.graphics.Typeface.DEFAULT
+                text.typeface = Typeface.DEFAULT
+                text.textAlign = Paint.Align.CENTER
                 canvas.drawText(clip.optString("name"), cx, box.bottom - text.textSize * 2, text)
             }
             canvas.restore()
@@ -1207,7 +1504,8 @@ internal object FakeFrame {
         if (showClock) {
             text.textSize = frame.height() * 0.022f
             text.color = Color.argb(120, 255, 255, 255)
-            text.typeface = android.graphics.Typeface.DEFAULT
+            text.typeface = Typeface.DEFAULT
+            text.textAlign = Paint.Align.CENTER
             canvas.drawText("in-memory engine  %.2f s".format(at), frame.centerX(), frame.top + text.textSize * 2, text)
         }
     }

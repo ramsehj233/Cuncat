@@ -1,0 +1,14 @@
+id = "concat.cinematic-gold"
+name = "Cinematic Gold"
+language = "Latin"
+order = 5
+
+[style]
+content = "CINEMA"
+fontFamily = "Cinzel"
+fontWeight = 400
+fontSize = 0.10
+textCase = "upper"
+color = "#f2cf7e"
+tracking = 0.025
+shadow = true

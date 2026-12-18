@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.pull-out"
+name = "Pull Out"
+kind = "transition"
+category = "Zoom"
+order = 2
+description = "Snappy camera pull-out drawing back cleanly into the next shot."
+
+[transition]
+entry = "effect.wgsl"
+xfade = "zoomin"
+fallback = "cross-fade"

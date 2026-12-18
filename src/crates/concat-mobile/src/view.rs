@@ -64,9 +64,9 @@ use concat_api::wire;
 use concat_api::{EditorView, Response};
 use concat_doc::Tick;
 use concat_doc::model::{
-    Animated, Content, Cover, Ease, Effect, Entry, Item, ItemId, Key, Lane, LaneId, Mask, MaskMode,
-    MaskShape, MaskSource, Media, MediaId, MediaKind, Model, Motion, Sequence, SequenceId, Take,
-    TimeMap,
+    Animated, Blend, BrushTool, Content, Cover, CutoutMode, Ease, Effect, Entry, Item, ItemId, Key,
+    Lane, LaneId, Mask, MaskMode, MaskShape, MaskSource, Media, MediaId, MediaKind, Model, Motion,
+    Sequence, SequenceId, Subject, Take, TimeMap,
 };
 use serde_json::{Map, Value, json};
 
@@ -268,9 +268,71 @@ fn clip(document: &Model, id: ItemId, item: &Item) -> Value {
     put("offsetX", json!(picture.offset_x.value));
     put("offsetY", json!(picture.offset_y.value));
     put("rotation", json!(picture.rotation.value));
+    put("stretchX", json!(picture.stretch_x.value));
+    put("stretchY", json!(picture.stretch_y.value));
     put("opacity", json!(picture.opacity.value));
     put("muted", json!(item.sound.muted));
     put("flipH", json!(picture.flip_h));
+    put("flipV", json!(picture.flip_v));
+    put(
+        "blend",
+        json!(match picture.blend {
+            Blend::Multiply => "multiply",
+            Blend::Screen => "screen",
+            Blend::Add => "add",
+            Blend::Lighten => "lighten",
+            Blend::Darken => "darken",
+            _ => "normal",
+        }),
+    );
+    if let Some(stab) = &picture.stabilize {
+        put(
+            "stabilize",
+            serde_json::to_value(wire::Stabilize {
+                smoothness: stab.smoothness,
+                max_zoom: stab.max_zoom,
+                keep_rotation: stab.keep_rotation,
+                tripod: stab.tripod,
+            })
+            .unwrap_or_default(),
+        );
+    }
+    if let Some(cut) = &picture.cutout {
+        let mode = match cut.mode {
+            CutoutMode::Custom => wire::CutoutMode::Custom,
+            _ => wire::CutoutMode::Auto,
+        };
+        let subject = match cut.subject {
+            Subject::Person => wire::Subject::Person,
+            Subject::Object => wire::Subject::Object,
+            _ => wire::Subject::Auto,
+        };
+        let strokes = cut
+            .strokes
+            .iter()
+            .map(|s| wire::Stroke {
+                tool: match s.tool {
+                    BrushTool::SmartBrush => wire::BrushTool::SmartBrush,
+                    BrushTool::Brush => wire::BrushTool::Brush,
+                    BrushTool::SmartEraser => wire::BrushTool::SmartEraser,
+                    _ => wire::BrushTool::Eraser,
+                },
+                size: s.size,
+                points: s.points.clone(),
+                at: s.at.map(|t| t.display_seconds()),
+            })
+            .collect();
+        put(
+            "cutout",
+            serde_json::to_value(wire::Cutout {
+                mode,
+                subject,
+                feather: cut.feather,
+                strokes,
+            })
+            .unwrap_or_default(),
+        );
+    }
     put("fadeIn", json!(item.sound.fade_in.display_seconds()));
     put("fadeOut", json!(item.sound.fade_out.display_seconds()));
     let numbers: [(&str, &Animated<f64>); 8] = [

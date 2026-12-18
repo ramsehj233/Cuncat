@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.diamond-wipe"
+name = "Diamond Wipe"
+kind = "transition"
+category = "Wipe"
+order = 7
+description = "A geometric diamond expands cleanly from the centre into the next shot."
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0.0
+max = 0.3
+default = 0.04
+step = 0.01
+
+[transition]
+entry = "effect.wgsl"
+xfade = "circleopen"
+fallback = "cross-fade"

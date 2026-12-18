@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.pastel-peach"
+name = "Pastel Peach"
+kind = "filter"
+category = "Portrait"
+order = 18
+description = "Airy creamy peach glow with delicate lifted shadows and gentle pastel warmth."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

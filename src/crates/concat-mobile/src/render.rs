@@ -172,12 +172,21 @@ pub(crate) fn fit(video: (u32, u32), surface: (u32, u32)) -> (u32, u32) {
     (even(vw * scale), even(vh * scale))
 }
 
+/// Two seeks arriving closer than this count as a continuous scrub drag,
+/// decoded via fast nearest-keyframe seeks so the picture stays responsive.
+const SCRUB_GAP: Duration = Duration::from_millis(250);
+
+/// Once the finger rests this long after a fast scrub, redraw the exact frame.
+const SCRUB_REST: Duration = Duration::from_millis(120);
+
 fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>>) {
     let mut target: Option<target::Target> = None;
     let mut doc: Option<Doc> = None;
     let mut playing = false;
     let mut duration = 0.0f64;
-    let mut pending: Option<(f64, Instant)> = None;
+    let mut pending: Option<(f64, Instant, bool)> = None;
+    let mut last_seek: Option<Instant> = None;
+    let mut refine_at: Option<(f64, Instant)> = None;
     let mut next_frame = Instant::now();
     let mut window_start = Instant::now();
     let mut window_frames = 0u32;
@@ -196,6 +205,17 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
             match rx.recv_timeout(wait) {
                 Ok(message) => Some(message),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else if let Some((at, due)) = refine_at {
+            let wait = due.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(wait) {
+                Ok(message) => Some(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    refine_at = None;
+                    pending = Some((at, Instant::now(), false));
+                    None
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         } else {
@@ -241,6 +261,7 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
                     let _ = reply.send(answer);
                 }
                 Msg::Detach { reply } => {
+                    refine_at = None;
                     if let Some(old) = target.take() {
                         old.release_surface();
                     }
@@ -249,18 +270,34 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
                 Msg::Seek { at, sent } => {
                     // The newest seek wins; the time it waited counts from
                     // the first one it superseded, as a finger feels it.
-                    let since = pending.map_or(sent, |(_, first)| first);
-                    pending = Some((at, since));
+                    let since = pending.map_or(sent, |(_, first, _)| first);
+                    let scrubbing = last_seek.is_some_and(|prev| sent.saturating_duration_since(prev) < SCRUB_GAP);
+                    last_seek = Some(sent);
+                    pending = Some((at, since, scrubbing));
+                    refine_at = if scrubbing {
+                        Some((at, Instant::now() + SCRUB_REST))
+                    } else {
+                        None
+                    };
                 }
                 Msg::Edit { clips, frame } => {
                     duration = clips
                         .iter()
                         .map(|clip| clip.start + clip.duration)
                         .fold(0.0, f64::max);
-                    doc = Some(Doc { clips, frame });
-                    if pending.is_none() {
-                        pending = Some((playback.position_now(), Instant::now()));
+                    // Drop cached plans when stabilization or cutout clips are
+                    // present so newly analysed motion/masks show at once.
+                    if clips
+                        .iter()
+                        .any(|clip| clip.stabilize.is_some() || clip.cutout.is_some())
+                    {
+                        if let Some(target) = target.as_ref() {
+                            target.monitor().forget_plan();
+                        }
                     }
+                    doc = Some(Doc { clips, frame });
+                    refine_at = None;
+                    pending = Some((playback.position_now(), Instant::now(), false));
                 }
                 Msg::Playing {
                     on,
@@ -269,6 +306,8 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
                     playing = on;
                     duration = total;
                     if on {
+                        refine_at = None;
+                        last_seek = None;
                         next_frame = Instant::now();
                         window_start = Instant::now();
                         window_frames = 0;
@@ -298,7 +337,7 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
                 stats.fallbacks += 1;
             });
             if !playing && pending.is_none() {
-                pending = Some((playback.position_now(), Instant::now()));
+                pending = Some((playback.position_now(), Instant::now(), false));
             }
         }
         let (Some(drawing), Some(doc)) = (target.as_mut(), doc.as_ref()) else {
@@ -316,10 +355,10 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
             if at >= duration {
                 playback.pause();
                 playing = false;
-                pending = Some((duration, Instant::now()));
+                pending = Some((duration, Instant::now(), false));
                 continue;
             }
-            let drawn = drawing.draw(doc, at, true);
+            let drawn = drawing.draw(doc, at, true, false);
             drawing.prefetch(doc, at);
             let (left, right) = playback.take_levels();
             let peak = f64::from(left.max(right));
@@ -347,8 +386,8 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
                 }
                 note(stats, &drawn);
             });
-        } else if let Some((at, since)) = pending.take() {
-            let drawn = drawing.draw(doc, at, false);
+        } else if let Some((at, since, nearest)) = pending.take() {
+            let drawn = drawing.draw(doc, at, false, nearest);
             let waited = ms(since.elapsed());
             if drawn.is_ok() {
                 scrub_total += waited;
@@ -386,7 +425,13 @@ fn note(stats: &mut Stats, drawn: &Drawn) {
     }
 }
 
-fn spec(doc: &Doc, at: f64, size: (u32, u32), moving: bool) -> concat_host::preview::FrameSpec {
+fn spec(
+    doc: &Doc,
+    at: f64,
+    size: (u32, u32),
+    moving: bool,
+    nearest: bool,
+) -> concat_host::preview::FrameSpec {
     let canvas = doc.frame.canvas;
     concat_host::preview::FrameSpec {
         time: at,
@@ -396,7 +441,7 @@ fn spec(doc: &Doc, at: f64, size: (u32, u32), moving: bool) -> concat_host::prev
         proxy: false,
         color_space: concat_export::ColorSpace::of(&doc.frame.color),
         canvas: [canvas.r, canvas.g, canvas.b, canvas.a],
-        nearest: false,
+        nearest,
     }
 }
 
@@ -605,15 +650,15 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
             self.monitor().prefetch(
                 Arc::clone(&doc.clips),
                 &doc.frame,
-                spec(doc, at, size, true),
+                spec(doc, at, size, true, false),
                 8,
             );
         }
 
-        pub fn draw(&mut self, doc: &Doc, at: f64, moving: bool) -> Drawn {
+        pub fn draw(&mut self, doc: &Doc, at: f64, moving: bool, nearest: bool) -> Drawn {
             match self {
-                Target::Gpu(gpu) => gpu.draw(doc, at, moving),
-                Target::Cpu(cpu) => cpu.draw(doc, at, moving),
+                Target::Gpu(gpu) => gpu.draw(doc, at, moving, nearest),
+                Target::Cpu(cpu) => cpu.draw(doc, at, moving, nearest),
             }
         }
     }
@@ -827,7 +872,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
             self.gpu.lost.load(Ordering::Relaxed) || self.failures >= FAILURES
         }
 
-        fn draw(&mut self, doc: &Doc, at: f64, moving: bool) -> Drawn {
+        fn draw(&mut self, doc: &Doc, at: f64, moving: bool, nearest: bool) -> Drawn {
             lose_when_asked(&self.gpu.device);
             // The driver's word that the device is gone arrives when the
             // device is polled; without this a draw on a lost device fails
@@ -837,7 +882,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
                 return Err("the GPU device was lost".to_owned());
             }
             let size = fit(doc.size(), (self.config.width, self.config.height));
-            let spec = spec(doc, at, size, moving);
+            let spec = spec(doc, at, size, moving, nearest);
             let started = Instant::now();
             // A frame that cannot be read is the footage's failure, not
             // the device's, and does not count against it.
@@ -974,9 +1019,9 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
     }
 
     impl CpuTarget {
-        fn draw(&mut self, doc: &Doc, at: f64, moving: bool) -> Drawn {
+        fn draw(&mut self, doc: &Doc, at: f64, moving: bool, nearest: bool) -> Drawn {
             let size = fit(doc.size(), self.size);
-            let spec = spec(doc, at, size, moving);
+            let spec = spec(doc, at, size, moving, nearest);
             let started = Instant::now();
             let rgba = self
                 .monitor
@@ -1040,7 +1085,7 @@ mod target {
         pub fn prefetch(&self, _: &Doc, _: f64) {
             match *self {}
         }
-        pub fn draw(&mut self, _: &Doc, _: f64, _: bool) -> Drawn {
+        pub fn draw(&mut self, _: &Doc, _: f64, _: bool, _: bool) -> Drawn {
             match *self {}
         }
     }

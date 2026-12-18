@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+[[probe]]
+name = "default"
+input = [0.30000, 0.20000, 0.12000, 1.00000]
+expect = [0.28500, 0.18611, 0.12135, 1.00000]
+
+[[probe]]
+name = "minimum"
+at = "min"
+input = [0.30000, 0.20000, 0.12000, 1.00000]
+expect = [0.30000, 0.20001, 0.11998, 1.00000]
+
+[[probe]]
+name = "maximum"
+at = "max"
+input = [0.30000, 0.20000, 0.12000, 1.00000]
+expect = [0.27535, 0.17998, 0.12370, 1.00000]

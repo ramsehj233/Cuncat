@@ -3,34 +3,55 @@
 
 package app.concat.editor.ui.editor
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.annotation.StringRes
-import app.concat.editor.R
-import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import app.concat.editor.R
 import app.concat.editor.api.Clip
 import app.concat.editor.ui.components.ChoiceChip
+import app.concat.editor.ui.components.GhostButton
 import app.concat.editor.ui.components.PanelLabel
 import app.concat.editor.ui.components.ToolPanel
 import app.concat.editor.ui.components.ValueSlider
+import app.concat.editor.ui.theme.ConcatColors
+import app.concat.editor.ui.theme.Radii
 import app.concat.editor.ui.theme.Spacing
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import org.json.JSONArray
 import org.json.JSONObject
 
 /*
- * The clip's look beyond its placement: crop, mask and animation. Each is a
- * field of `updateClip`'s patch (`crop`, `masks`, `motion`), so every
- * change here is one undo step, sent when a slider is let go or a chip is
- * tapped. JSON `null` takes a crop or the animation off.
+ * The clip's look beyond its placement: crop, mask, stabilize, cutout (remove
+ * background + chroma key), and animation. Every change is one undo step,
+ * sent when a slider is let go or a chip is tapped.
  */
 
 /** A row of chips that scrolls sideways when it is wider than the panel. */
@@ -90,59 +111,444 @@ fun CropPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
     }
 }
 
-/** The shapes a mask is drawn from, by the document's names; null is no mask. */
-private val MASK_SHAPES = listOf(null, "linear", "mirror", "circle", "rectangle", "heart", "star")
+/** The shapes a mask is drawn from, Circle & Rectangle first; null is no mask. */
+private val MASK_SHAPES = listOf(null, "circle", "rectangle", "linear", "mirror", "heart", "star")
 
 @Composable
 private fun shapeLabel(shape: String?): String = when (shape) {
     null -> stringResource(R.string.phoneCommon_none)
+    "circle" -> stringResource(R.string.mask_circle)
+    "rectangle" -> stringResource(R.string.mask_rectangle)
     "linear" -> stringResource(R.string.mediaPane_shapeLine)
     "mirror" -> stringResource(R.string.phoneClipLook_band)
-    "rectangle" -> stringResource(R.string.phoneClipLook_box)
-    "circle" -> stringResource(R.string.mask_circle)
     "heart" -> stringResource(R.string.mask_heart)
     "star" -> stringResource(R.string.mask_star)
     else -> shape.replaceFirstChar { it.uppercase() }
 }
 
 /**
- * One mask: a shape, how soft its edge is, and whether it
- * keeps the inside or the outside. A clip that already has several keeps
- * the rest; this edits the top one. Its place and size are kept as they
- * were, so a mask moved elsewhere (on the desktop) stays where it is.
+ * Interactive mask panel: Circle, Rectangle, Linear, Mirror, Heart, Star with
+ * easy Size (Scale, Width, Height), Rotation (slider + quick angle chips),
+ * Position X/Y, Corner Roundness (for Rectangle), Feather, and Invert.
+ * Syncs live with direct drag/pinch/rotate handles on the preview.
  */
 @Composable
 fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
     val first = clip.masks.firstOrNull()
-    var shape by remember(clip.id) { mutableStateOf(first?.optJSONObject("source")?.optString("shape")?.ifEmpty { null }) }
-    var feather by remember(clip.id) { mutableFloatStateOf(first.number("feather", 0.0).toFloat()) }
-    var invert by remember(clip.id) { mutableStateOf(first?.optBoolean("invert") ?: false) }
-    fun send() {
+    val maskKey = "${clip.id}|${first?.toString().orEmpty()}"
+    val src = first?.optJSONObject("source")
+    var shape by remember(maskKey) { mutableStateOf(src?.optString("shape")?.ifEmpty { null }) }
+    var x by remember(maskKey) { mutableFloatStateOf(first.number("x", 0.0).toFloat()) }
+    var y by remember(maskKey) { mutableFloatStateOf(first.number("y", 0.0).toFloat()) }
+    var scale by remember(maskKey) { mutableFloatStateOf(first.number("scale", 1.0).toFloat()) }
+    var width by remember(maskKey) { mutableFloatStateOf(src.number("width", 0.66).toFloat()) }
+    var height by remember(maskKey) { mutableFloatStateOf(src.number("height", 0.66).toFloat()) }
+    var rotation by remember(maskKey) { mutableFloatStateOf(first.number("rotation", 0.0).toFloat()) }
+    var roundness by remember(maskKey) { mutableFloatStateOf(src.number("roundness", 0.0).toFloat()) }
+    var feather by remember(maskKey) { mutableFloatStateOf(first.number("feather", 0.0).toFloat()) }
+    var invert by remember(maskKey) { mutableStateOf(first?.optBoolean("invert") ?: false) }
+
+    fun send(resetGeometry: Boolean = false) {
         val rest = clip.masks.drop(1)
-        val masks = org.json.JSONArray()
+        val masks = JSONArray()
         val chosen = shape
         if (chosen != null) {
-            // A new shape is a new mask (its own size); the same shape keeps its numbers.
-            val sameShape = first?.optJSONObject("source")?.optString("shape") == chosen
+            val sameShape = first?.optJSONObject("source")?.optString("shape") == chosen && !resetGeometry
             val mask = if (first != null && sameShape) JSONObject(first.toString())
             else JSONObject().apply { first?.optString("id")?.takeIf { it.isNotEmpty() }?.let { put("id", it) } }
-                .put("source", JSONObject().put("kind", "shape").put("shape", chosen))
-            mask.put("feather", feather.toDouble()).put("invert", invert)
+            val source = JSONObject()
+                .put("kind", "shape")
+                .put("shape", chosen)
+                .put("width", width.toDouble().coerceIn(0.05, 2.0))
+                .put("height", height.toDouble().coerceIn(0.05, 2.0))
+                .put("roundness", roundness.toDouble().coerceIn(0.0, 1.0))
+            mask.put("source", source)
+                .put("x", x.toDouble().coerceIn(-1.0, 1.0))
+                .put("y", y.toDouble().coerceIn(-1.0, 1.0))
+                .put("scale", scale.toDouble().coerceIn(0.1, 3.0))
+                .put("rotation", rotation.toDouble().coerceIn(-180.0, 180.0))
+                .put("feather", feather.toDouble().coerceIn(0.0, 1.0))
+                .put("invert", invert)
             masks.put(mask)
         }
         rest.forEach { masks.put(it) }
         onApply(JSONObject().put("masks", masks))
     }
-    ToolPanel(stringResource(R.string.mask_title), onClose = onClose, onConfirm = onClose) {
-        Chips(MASK_SHAPES, shape, { shapeLabel(it) }) {
-            shape = it
-            send()
+
+    ToolPanel(
+        stringResource(R.string.mask_title),
+        onClose = onClose,
+        onConfirm = onClose,
+        actions = {
+            if (shape != null) {
+                ChoiceChip(stringResource(R.string.phoneCommon_reset), false, onClick = {
+                    x = 0f; y = 0f; scale = 1f; width = 0.66f; height = 0.66f
+                    rotation = 0f; roundness = 0f; feather = 0f; invert = false
+                    send(resetGeometry = true)
+                })
+            }
+        },
+    ) {
+        Chips(MASK_SHAPES, shape, { shapeLabel(it) }) { picked ->
+            val wasDifferent = picked != shape
+            shape = picked
+            if (wasDifferent && picked != null) {
+                x = 0f; y = 0f; scale = 1f; width = 0.66f; height = 0.66f
+                rotation = 0f; roundness = 0f
+            }
+            send(resetGeometry = wasDifferent)
         }
         if (shape != null) {
-            ValueSlider(stringResource(R.string.clipInspector_feather), feather, 0f..1f, { "${(it * 100).toInt()}%" }, onChange = { feather = it }, onDone = ::send)
+            PanelLabel(stringResource(R.string.phoneClipLook_maskDragHint))
+
+            // Quick rotation buttons + full -180..+180 slider
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                for (angle in listOf(-90f, -45f, 0f, 45f, 90f)) {
+                    ChoiceChip("${angle.toInt()}°", selected = abs(rotation - angle) < 1f, onClick = {
+                        rotation = angle
+                        send()
+                    })
+                }
+            }
+            ValueSlider(
+                stringResource(R.string.common_rotation),
+                rotation,
+                -180f..180f,
+                { "${it.roundToInt()}°" },
+                onChange = { rotation = it },
+                onDone = { send() },
+            )
+            ValueSlider(
+                stringResource(R.string.common_scale),
+                scale,
+                0.1f..3.0f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { scale = it },
+                onDone = { send() },
+            )
+            if (shape != "linear" && shape != "mirror") {
+                ValueSlider(
+                    stringResource(R.string.common_width),
+                    width,
+                    0.05f..2.0f,
+                    { "${(it * 100).roundToInt()}%" },
+                    onChange = { width = it },
+                    onDone = { send() },
+                )
+            }
+            if (shape != "linear") {
+                ValueSlider(
+                    stringResource(R.string.common_height),
+                    height,
+                    0.05f..2.0f,
+                    { "${(it * 100).roundToInt()}%" },
+                    onChange = { height = it },
+                    onDone = { send() },
+                )
+            }
+            if (shape == "rectangle") {
+                ValueSlider(
+                    stringResource(R.string.mask_roundness),
+                    roundness,
+                    0f..1f,
+                    { "${(it * 100).roundToInt()}%" },
+                    onChange = { roundness = it },
+                    onDone = { send() },
+                )
+            }
+            ValueSlider(
+                stringResource(R.string.common_positionX),
+                x,
+                -0.8f..0.8f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { x = it },
+                onDone = { send() },
+            )
+            ValueSlider(
+                stringResource(R.string.common_positionY),
+                y,
+                -0.8f..0.8f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { y = it },
+                onDone = { send() },
+            )
+            ValueSlider(
+                stringResource(R.string.clipInspector_feather),
+                feather,
+                0f..1f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { feather = it },
+                onDone = { send() },
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 ChoiceChip(stringResource(R.string.phoneClipLook_keepInside), !invert, onClick = { invert = false; send() })
                 ChoiceChip(stringResource(R.string.phoneClipLook_keepOutside), invert, onClick = { invert = true; send() })
+            }
+        }
+    }
+}
+
+/**
+ * Video Stabilizer panel: enables background optical-flow camera stabilization
+ * with Smoothness, Max Zoom, and Tripod lock controls.
+ */
+@Composable
+fun StabilizePanel(
+    clip: Clip,
+    progress: Float?,
+    onApply: (JSONObject?) -> Unit,
+    onCancel: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val stab = clip.stabilize
+    var enabled by remember(clip.id, stab != null) { mutableStateOf(stab != null) }
+    var smoothness by remember(clip.id, stab?.toString()) { mutableFloatStateOf(stab.number("smoothness", 0.6).toFloat()) }
+    var maxZoom by remember(clip.id, stab?.toString()) { mutableFloatStateOf(stab.number("maxZoom", 1.2).toFloat()) }
+    var tripod by remember(clip.id, stab?.toString()) { mutableStateOf(stab?.optBoolean("tripod", false) ?: false) }
+
+    fun send(on: Boolean = enabled) {
+        if (!on) {
+            onApply(null)
+        } else {
+            onApply(
+                JSONObject()
+                    .put("smoothness", smoothness.toDouble().coerceIn(0.0, 1.0))
+                    .put("maxZoom", maxZoom.toDouble().coerceIn(1.0, 1.5))
+                    .put("keepRotation", false)
+                    .put("tripod", tripod),
+            )
+        }
+    }
+
+    ToolPanel(stringResource(R.string.clipInspector_stabilize), onClose = onClose, onConfirm = onClose) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            ChoiceChip(stringResource(R.string.common_off), selected = !enabled, onClick = {
+                enabled = false
+                send(false)
+            })
+            ChoiceChip(stringResource(R.string.clipInspector_stabilize), selected = enabled, onClick = {
+                enabled = true
+                send(true)
+            })
+        }
+        if (progress != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                PanelLabel(stringResource(R.string.clipInspector_measuringShake, (progress * 100).roundToInt()))
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = ConcatColors.accent,
+                    trackColor = ConcatColors.raised,
+                )
+                GhostButton(stringResource(R.string.common_cancel), onCancel, height = 34.dp)
+            }
+        } else if (enabled) {
+            PanelLabel(stringResource(R.string.phoneClipLook_stabilizeReady))
+        }
+        if (enabled) {
+            ValueSlider(
+                stringResource(R.string.clipInspector_smoothness),
+                smoothness,
+                0f..1f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { smoothness = it },
+                onDone = { send(true) },
+            )
+            ValueSlider(
+                stringResource(R.string.clipInspector_maxZoom),
+                maxZoom,
+                1.0f..1.5f,
+                { "${(it * 100).roundToInt()}%" },
+                onChange = { maxZoom = it },
+                onDone = { send(true) },
+            )
+            ChoiceChip(stringResource(R.string.clipInspector_tripod), selected = tripod, onClick = {
+                tripod = !tripod
+                send(true)
+            })
+        } else {
+            PanelLabel(stringResource(R.string.clipInspector_stabilizeHelp))
+        }
+    }
+}
+
+private fun packRgba(r: Int, g: Int, b: Int): Double =
+    (((r and 0xFF).toLong() shl 24) or ((g and 0xFF).toLong() shl 16) or ((b and 0xFF).toLong() shl 8) or 0xFFL).toDouble()
+
+private val CHROMA_PRESETS: List<Pair<Double, Color>> = listOf(
+    packRgba(0, 177, 64) to Color(0xFF00B140),   // Broadcast green
+    packRgba(0, 255, 0) to Color(0xFF00FF00),    // Pure green
+    packRgba(0, 71, 187) to Color(0xFF0047BB),   // Broadcast blue
+    packRgba(0, 180, 255) to Color(0xFF00B4FF),  // Cyan screen
+    packRgba(255, 0, 180) to Color(0xFFFF00B4),  // Magenta screen
+)
+
+/**
+ * Remove Background panel: offers Auto Removal (AI foreground segmentation)
+ * and Chroma Key (green/blue screen removal with spill suppression & feather).
+ */
+@Composable
+fun CutoutPanel(
+    clip: Clip,
+    progress: Pair<Boolean, Float>?,
+    onCutout: (JSONObject?) -> Unit,
+    onCancelCutout: () -> Unit,
+    onChromaKey: (enabled: Boolean, color: Double, strength: Double, shadows: Double, feather: Double, spill: Double) -> Unit,
+    onClose: () -> Unit,
+) {
+    val cutout = clip.cutout
+    val chroma = clip.videoEffects.firstOrNull { it.id == "concat.chroma-key" && it.enabled }
+    // 0 = Off, 1 = Auto Removal (AI), 2 = Chroma Key
+    var mode by remember(clip.id, cutout != null, chroma != null) {
+        mutableStateOf(
+            when {
+                cutout != null -> 1
+                chroma != null -> 2
+                else -> 0
+            },
+        )
+    }
+    var subject by remember(clip.id, cutout?.toString()) { mutableStateOf(cutout?.optString("subject")?.ifEmpty { null } ?: "auto") }
+    var aiFeather by remember(clip.id, cutout?.toString()) { mutableFloatStateOf(cutout.number("feather", 0.01).toFloat()) }
+
+    var ckColor by remember(clip.id, chroma?.raw?.toString()) { mutableDoubleStateOf(chroma?.params?.get("color") ?: 0.0) }
+    var ckStrength by remember(clip.id, chroma?.raw?.toString()) { mutableFloatStateOf((chroma?.params?.get("strength") ?: 100.0).toFloat()) }
+    var ckShadows by remember(clip.id, chroma?.raw?.toString()) { mutableFloatStateOf((chroma?.params?.get("shadows") ?: 50.0).toFloat()) }
+    var ckFeather by remember(clip.id, chroma?.raw?.toString()) { mutableFloatStateOf((chroma?.params?.get("feather") ?: 0.0).toFloat()) }
+    var ckSpill by remember(clip.id, chroma?.raw?.toString()) { mutableFloatStateOf((chroma?.params?.get("spill") ?: 100.0).toFloat()) }
+
+    fun sendAi() {
+        onCutout(
+            JSONObject()
+                .put("mode", "auto")
+                .put("subject", subject)
+                .put("feather", aiFeather.toDouble().coerceIn(0.0, 0.1))
+                .put("strokes", cutout?.optJSONArray("strokes") ?: JSONArray()),
+        )
+    }
+
+    fun sendChroma() {
+        onChromaKey(
+            true,
+            ckColor,
+            ckStrength.toDouble(),
+            ckShadows.toDouble(),
+            ckFeather.toDouble(),
+            ckSpill.toDouble(),
+        )
+    }
+
+    ToolPanel(stringResource(R.string.clipInspector_removeBackground), onClose = onClose, onConfirm = onClose) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            ChoiceChip(stringResource(R.string.common_off), selected = mode == 0, onClick = {
+                mode = 0
+                if (cutout != null) onCutout(null)
+                if (chroma != null) onChromaKey(false, 0.0, 100.0, 50.0, 0.0, 100.0)
+            })
+            ChoiceChip(stringResource(R.string.clipInspector_autoRemoval), selected = mode == 1, onClick = {
+                mode = 1
+                sendAi()
+            })
+            ChoiceChip(stringResource(R.string.clipInspector_chromaKey), selected = mode == 2, onClick = {
+                mode = 2
+                sendChroma()
+            })
+        }
+
+        when (mode) {
+            1 -> {
+                if (progress != null) {
+                    val (fetching, fraction) = progress
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        PanelLabel(
+                            stringResource(
+                                if (fetching) R.string.clipInspector_fetchingTheModel else R.string.clipInspector_findingTheSubject,
+                                (fraction * 100).roundToInt(),
+                            ),
+                        )
+                        LinearProgressIndicator(
+                            progress = { fraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = ConcatColors.accent,
+                            trackColor = ConcatColors.raised,
+                        )
+                        GhostButton(stringResource(R.string.common_cancel), onCancelCutout, height = 34.dp)
+                    }
+                } else {
+                    PanelLabel(stringResource(R.string.phoneClipLook_cutoutReady))
+                }
+                PanelLabel(stringResource(R.string.clipInspector_subject))
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    ChoiceChip(stringResource(R.string.common_auto), selected = subject == "auto", onClick = { subject = "auto"; sendAi() })
+                    ChoiceChip(stringResource(R.string.clipInspector_person), selected = subject == "person", onClick = { subject = "person"; sendAi() })
+                    ChoiceChip(stringResource(R.string.clipInspector_object), selected = subject == "object", onClick = { subject = "object"; sendAi() })
+                }
+                ValueSlider(
+                    stringResource(R.string.clipInspector_feather),
+                    aiFeather,
+                    0f..0.1f,
+                    { "%.1f%%".format(it * 100f) },
+                    onChange = { aiFeather = it },
+                    onDone = { sendAi() },
+                )
+            }
+
+            2 -> {
+                PanelLabel(stringResource(R.string.phoneClipLook_chromaPickColor))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChoiceChip(
+                        stringResource(R.string.clipInspector_autoColour),
+                        selected = ckColor < 1.0,
+                        onClick = { ckColor = 0.0; sendChroma() },
+                    )
+                    for ((packed, swatch) in CHROMA_PRESETS) {
+                        val picked = abs(ckColor - packed) < 1.0
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape)
+                                .border(if (picked) 2.dp else 1.dp, if (picked) ConcatColors.accent else ConcatColors.lineStrong, CircleShape)
+                                .padding(if (picked) 4.dp else 0.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .clickable { ckColor = packed; sendChroma() },
+                        )
+                    }
+                }
+                ValueSlider(
+                    stringResource(R.string.clipInspector_strength),
+                    ckStrength,
+                    50f..200f,
+                    { "${it.roundToInt()}%" },
+                    onChange = { ckStrength = it },
+                    onDone = { sendChroma() },
+                )
+                ValueSlider(
+                    stringResource(R.string.phoneClipLook_chromaSimilarity),
+                    ckShadows,
+                    0f..90f,
+                    { "${it.roundToInt()}%" },
+                    onChange = { ckShadows = it },
+                    onDone = { sendChroma() },
+                )
+                ValueSlider(
+                    stringResource(R.string.clipInspector_feather),
+                    ckFeather,
+                    0f..8f,
+                    { "%.1fpx".format(it) },
+                    onChange = { ckFeather = it },
+                    onDone = { sendChroma() },
+                )
+                ValueSlider(
+                    stringResource(R.string.phoneClipLook_chromaSpill),
+                    ckSpill,
+                    0f..100f,
+                    { "${it.roundToInt()}%" },
+                    onChange = { ckSpill = it },
+                    onDone = { sendChroma() },
+                )
             }
         }
     }
@@ -155,7 +561,12 @@ private enum class Phase(val field: String, @StringRes val title: Int) {
     Loop("loop", R.string.motion_loop),
 }
 
-private val ENTRANCES = listOf("fade", "slide-left", "slide-right", "slide-up", "slide-down", "zoom-in", "zoom-out", "pop", "drop", "rise", "spin", "flip", "swing", "squash")
+private val ENTRANCES = listOf(
+    "fade", "slide-left", "slide-right", "slide-up", "slide-down",
+    "zoom-in", "zoom-out", "pop", "drop", "rise", "spin", "flip", "swing", "squash",
+    "bounce", "elastic", "shake", "tilt-left", "tilt-right", "whip-left", "whip-right",
+    "pendulum", "roll", "float-up", "zoom-bounce", "unfold",
+)
 private val LOOPS = listOf("pulse", "heartbeat", "float", "wiggle", "sway", "jitter", "spin", "flicker", "breathe")
 
 @Composable
@@ -175,6 +586,18 @@ private fun moveLabel(kind: String?): String = when (kind) {
     "flip" -> stringResource(R.string.motion_flip)
     "swing" -> stringResource(R.string.motion_swing)
     "squash" -> stringResource(R.string.motion_squash)
+    "bounce" -> stringResource(R.string.motion_bounce)
+    "elastic" -> stringResource(R.string.motion_elastic)
+    "shake" -> stringResource(R.string.motion_shake)
+    "tilt-left" -> stringResource(R.string.motion_tiltLeft)
+    "tilt-right" -> stringResource(R.string.motion_tiltRight)
+    "whip-left" -> stringResource(R.string.motion_whipLeft)
+    "whip-right" -> stringResource(R.string.motion_whipRight)
+    "pendulum" -> stringResource(R.string.motion_pendulum)
+    "roll" -> stringResource(R.string.motion_roll)
+    "float-up" -> stringResource(R.string.motion_floatUp)
+    "zoom-bounce" -> stringResource(R.string.motion_zoomBounce)
+    "unfold" -> stringResource(R.string.motion_unfold)
     "pulse" -> stringResource(R.string.motion_pulse)
     "heartbeat" -> stringResource(R.string.motion_heartbeat)
     "float" -> stringResource(R.string.motion_float)

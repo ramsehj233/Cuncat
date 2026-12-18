@@ -1,0 +1,16 @@
+id = "concat.neon-cyan"
+name = "Neon Cyan"
+language = "Latin"
+order = 4
+
+[style]
+content = "NEON GLOW"
+fontFamily = "Orbitron"
+fontWeight = 400
+fontSize = 0.10
+textCase = "upper"
+color = "#00f5ff"
+strokeWidth = 0.010
+strokeColor = "#003866"
+shadow = true
+tracking = 0.012

@@ -179,7 +179,7 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
                         items(packages, key = { it.id }) { pkg ->
                             PackageTile(pkg, enabled = clip != null || shelf == Shelf.Transitions) {
                                 editor.applyPackage(pkg.kind, pkg.id, pkg.name)
-                                if (pkg.params.any { it.sliderable }) tab = 1
+                                if (pkg.params.any { it.sliderable } || pkg.kind == "filter") tab = 1
                             }
                         }
                     }
@@ -273,7 +273,13 @@ private fun LinkCard(clip: Clip, field: String, index: Int, link: AppliedEffect,
             }
             if (removable) TextButton(onClick = { editor.removeLink(clip.id, field, index) }) { Text(stringResource(R.string.common_remove)) }
         }
-        val params = pkg?.params?.filter { it.sliderable && adjustable }.orEmpty()
+        val baseParams = pkg?.params?.filter { it.sliderable && adjustable }.orEmpty()
+        val intensityLabel = stringResource(R.string.studio_intensity)
+        val params = if (baseParams.isEmpty() && adjustable && pkg?.kind == "filter") {
+            listOf(ParamInfo("intensity", intensityLabel, "float", 0.0, 100.0, 100.0, 1.0, "%", emptyList(), emptyList()))
+        } else {
+            baseParams
+        }
         if (params.isEmpty()) SectionLabel(pkg?.description?.ifBlank { null } ?: stringResource(R.string.phoneCatalogue_nothingToAdjust))
         for (param in params) {
             ParamControl(param, values[param.key] ?: param.default) {

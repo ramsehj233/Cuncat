@@ -1,0 +1,15 @@
+id = "concat.vlog-clean"
+name = "Vlog Clean"
+language = "Latin"
+order = 6
+offsetY = 0.30
+
+[style]
+content = "Daily Vlog"
+fontFamily = "Poppins"
+fontWeight = 700
+fontSize = 0.065
+color = "#ffffff"
+background = "#0e1015b8"
+backgroundRadius = 0.022
+shadow = false

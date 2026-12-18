@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.black-flash"
+name = "Black Flash"
+kind = "transition"
+category = "Basic"
+order = 11
+description = "Sharp rhythmic flash-dip to black for beat-synced edits and energetic cuts."
+
+[transition]
+entry = "effect.wgsl"
+xfade = "fadeblack"
+fallback = "cross-fade"

@@ -48,11 +48,35 @@ pub enum Move {
     Swing,
     /// Squashed flat and wide, springing back to shape.
     Squash,
+    /// Bounces elastically into place with a vertical hop.
+    Bounce,
+    /// Springs from zero with an elastic overshoot.
+    Elastic,
+    /// Rapid damped micro-shake as it fades in or out.
+    Shake,
+    /// Tilts and sweeps in from an angled left path.
+    TiltLeft,
+    /// Tilts and sweeps in from an angled right path.
+    TiltRight,
+    /// High-velocity horizontal whip left with slight stretch.
+    WhipLeft,
+    /// High-velocity horizontal whip right with slight stretch.
+    WhipRight,
+    /// Graceful sweeping pendulum arc.
+    Pendulum,
+    /// Rolls horizontally across the frame while turning half a lap.
+    Roll,
+    /// Gently floats upward with a subtle scale settle.
+    FloatUp,
+    /// Punches in with a bouncy zoom settle.
+    ZoomBounce,
+    /// Unfolds vertically like a card opening.
+    Unfold,
 }
 
 impl Move {
     /// Every move, in the order the picker lists them.
-    pub const ALL: [Move; 14] = [
+    pub const ALL: [Move; 26] = [
         Move::Fade,
         Move::SlideLeft,
         Move::SlideRight,
@@ -67,6 +91,18 @@ impl Move {
         Move::Flip,
         Move::Swing,
         Move::Squash,
+        Move::Bounce,
+        Move::Elastic,
+        Move::Shake,
+        Move::TiltLeft,
+        Move::TiltRight,
+        Move::WhipLeft,
+        Move::WhipRight,
+        Move::Pendulum,
+        Move::Roll,
+        Move::FloatUp,
+        Move::ZoomBounce,
+        Move::Unfold,
     ];
 
     /// The move's name in documents and the API.
@@ -86,6 +122,18 @@ impl Move {
             Move::Flip => "flip",
             Move::Swing => "swing",
             Move::Squash => "squash",
+            Move::Bounce => "bounce",
+            Move::Elastic => "elastic",
+            Move::Shake => "shake",
+            Move::TiltLeft => "tilt-left",
+            Move::TiltRight => "tilt-right",
+            Move::WhipLeft => "whip-left",
+            Move::WhipRight => "whip-right",
+            Move::Pendulum => "pendulum",
+            Move::Roll => "roll",
+            Move::FloatUp => "float-up",
+            Move::ZoomBounce => "zoom-bounce",
+            Move::Unfold => "unfold",
         }
     }
 
@@ -168,6 +216,90 @@ impl Move {
                     pose.stretch_x = 1.0 + gone * 0.8;
                     pose.stretch_y = 1.0 - gone;
                 }
+            }
+            Move::Bounce => {
+                if s < 0.0 {
+                    let p = bounce_out(1.0 - gone);
+                    pose.scale = 0.25 + 0.75 * p;
+                    pose.dy = -(1.0 - p) * 0.25;
+                    pose.opacity = ((1.0 - gone) * 5.0).min(1.0);
+                } else {
+                    pose.scale = (1.0 - gone * 0.75).max(0.0);
+                    pose.dy = gone * gone * 0.25;
+                    pose.opacity = 1.0 - gone;
+                }
+            }
+            Move::Elastic => {
+                if s < 0.0 {
+                    let p = elastic_out(1.0 - gone);
+                    pose.scale = p.max(0.0);
+                    pose.opacity = ((1.0 - gone) * 6.0).min(1.0);
+                } else {
+                    pose.scale = 1.0 - back_in(gone);
+                    pose.opacity = 1.0 - gone;
+                }
+            }
+            Move::Shake => {
+                let env = gone * gone;
+                pose.dx = env * 0.09 * (gone * 28.0).sin();
+                pose.rotation = env * 7.0 * (gone * 22.0).sin();
+                pose.opacity = 1.0 - gone;
+            }
+            Move::TiltLeft => {
+                pose.dx = -travel * 0.65;
+                pose.rotation = travel * 22.0;
+                pose.opacity = 1.0 - travel.abs();
+            }
+            Move::TiltRight => {
+                pose.dx = travel * 0.65;
+                pose.rotation = -travel * 22.0;
+                pose.opacity = 1.0 - travel.abs();
+            }
+            Move::WhipLeft => {
+                pose.dx = -travel * 1.15;
+                pose.stretch_x = 1.0 + travel.abs() * 0.65;
+                pose.opacity = 1.0 - travel.abs().powi(2);
+            }
+            Move::WhipRight => {
+                pose.dx = travel * 1.15;
+                pose.stretch_x = 1.0 + travel.abs() * 0.65;
+                pose.opacity = 1.0 - travel.abs().powi(2);
+            }
+            Move::Pendulum => {
+                if s < 0.0 {
+                    let p = 1.0 - gone;
+                    pose.rotation = 55.0 * (1.0 - p).powi(2) * (p * 10.0).cos();
+                    pose.dx = (1.0 - p) * 0.18;
+                    pose.opacity = (p * 4.0).min(1.0);
+                } else {
+                    pose.rotation = 55.0 * gone * gone;
+                    pose.dx = gone * gone * 0.18;
+                    pose.opacity = 1.0 - gone;
+                }
+            }
+            Move::Roll => {
+                pose.dx = travel * 1.05;
+                pose.rotation = travel * 180.0;
+                pose.opacity = 1.0 - travel.abs().powi(2);
+            }
+            Move::FloatUp => {
+                pose.dy = -travel * 0.30;
+                pose.scale = 1.0 - 0.12 * travel.abs();
+                pose.opacity = 1.0 - travel.abs();
+            }
+            Move::ZoomBounce => {
+                if s < 0.0 {
+                    let p = bounce_out(1.0 - gone);
+                    pose.scale = (0.1 + 0.9 * p).max(0.0);
+                    pose.opacity = ((1.0 - gone) * 5.0).min(1.0);
+                } else {
+                    pose.scale = 1.0 + back_in(gone) * 0.6;
+                    pose.opacity = 1.0 - gone;
+                }
+            }
+            Move::Unfold => {
+                pose.stretch_y = (1.0 - travel.abs()).max(0.0);
+                pose.opacity = 1.0 - travel.abs().powi(2);
             }
         }
         pose

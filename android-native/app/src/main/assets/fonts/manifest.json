@@ -1,0 +1,442 @@
+[
+  {
+    "family": "Abril Fatface",
+    "file": "AbrilFatface-Regular.ttf"
+  },
+  {
+    "family": "Alex Brush",
+    "file": "AlexBrush-Regular.ttf"
+  },
+  {
+    "family": "Alfa Slab One",
+    "file": "AlfaSlabOne-Regular.ttf"
+  },
+  {
+    "family": "Allura",
+    "file": "Allura-Regular.ttf"
+  },
+  {
+    "family": "Amatic SC",
+    "file": "AmaticSC-Bold.ttf"
+  },
+  {
+    "family": "Anton",
+    "file": "Anton-Regular.ttf"
+  },
+  {
+    "family": "Architects Daughter",
+    "file": "ArchitectsDaughter-Regular.ttf"
+  },
+  {
+    "family": "Archivo Black",
+    "file": "ArchivoBlack-Regular.ttf"
+  },
+  {
+    "family": "Arvo",
+    "file": "Arvo-Regular.ttf"
+  },
+  {
+    "family": "Atomic Age",
+    "file": "AtomicAge-Regular.ttf"
+  },
+  {
+    "family": "Audiowide",
+    "file": "Audiowide-Regular.ttf"
+  },
+  {
+    "family": "Bad Script",
+    "file": "BadScript-Regular.ttf"
+  },
+  {
+    "family": "Bangers",
+    "file": "Bangers-Regular.ttf"
+  },
+  {
+    "family": "Barlow",
+    "file": "Barlow-Regular.ttf"
+  },
+  {
+    "family": "Barlow Condensed",
+    "file": "BarlowCondensed-Bold.ttf"
+  },
+  {
+    "family": "Bebas Neue",
+    "file": "BebasNeue-Regular.ttf"
+  },
+  {
+    "family": "Bitter Thin",
+    "file": "Bitter-Regular.ttf"
+  },
+  {
+    "family": "Black Ops One",
+    "file": "BlackOpsOne-Regular.ttf"
+  },
+  {
+    "family": "Boogaloo",
+    "file": "Boogaloo-Regular.ttf"
+  },
+  {
+    "family": "Bungee",
+    "file": "Bungee-Regular.ttf"
+  },
+  {
+    "family": "Bungee Hairline",
+    "file": "BungeeHairline-Regular.ttf"
+  },
+  {
+    "family": "Carter One",
+    "file": "CarterOne-Regular.ttf"
+  },
+  {
+    "family": "Caveat",
+    "file": "Caveat-Regular.ttf"
+  },
+  {
+    "family": "Caveat Brush",
+    "file": "CaveatBrush-Regular.ttf"
+  },
+  {
+    "family": "Cinzel",
+    "file": "Cinzel-Regular.ttf"
+  },
+  {
+    "family": "Cinzel Decorative",
+    "file": "CinzelDecorative-Bold.ttf"
+  },
+  {
+    "family": "Comfortaa",
+    "file": "Comfortaa-Regular.ttf"
+  },
+  {
+    "family": "Concert One",
+    "file": "ConcertOne-Regular.ttf"
+  },
+  {
+    "family": "Cookie",
+    "file": "Cookie-Regular.ttf"
+  },
+  {
+    "family": "Courgette",
+    "file": "Courgette-Regular.ttf"
+  },
+  {
+    "family": "Courier Prime",
+    "file": "CourierPrime-Regular.ttf"
+  },
+  {
+    "family": "Creepster",
+    "file": "Creepster-Regular.ttf"
+  },
+  {
+    "family": "Dancing Script",
+    "file": "DancingScript-Regular.ttf"
+  },
+  {
+    "family": "DM Serif Display",
+    "file": "DMSerifDisplay-Regular.ttf"
+  },
+  {
+    "family": "Emilys Candy",
+    "file": "EmilysCandy-Regular.ttf"
+  },
+  {
+    "family": "Fjalla One",
+    "file": "FjallaOne-Regular.ttf"
+  },
+  {
+    "family": "Frijole",
+    "file": "Frijole-Regular.ttf"
+  },
+  {
+    "family": "Germania One",
+    "file": "GermaniaOne-Regular.ttf"
+  },
+  {
+    "family": "Gloria Hallelujah",
+    "file": "GloriaHallelujah-Regular.ttf"
+  },
+  {
+    "family": "Google Sans Code",
+    "file": "GoogleSansCode-Variable.ttf"
+  },
+  {
+    "family": "Great Vibes",
+    "file": "GreatVibes-Regular.ttf"
+  },
+  {
+    "family": "Hammersmith One",
+    "file": "HammersmithOne-Regular.ttf"
+  },
+  {
+    "family": "Hanken Grotesk",
+    "file": "HankenGrotesk-Regular.ttf"
+  },
+  {
+    "family": "IBM Plex Mono",
+    "file": "IBMPlexMono-Regular.ttf"
+  },
+  {
+    "family": "Indie Flower",
+    "file": "IndieFlower-Regular.ttf"
+  },
+  {
+    "family": "Inter",
+    "file": "Inter-Regular.ttf"
+  },
+  {
+    "family": "JetBrains Mono",
+    "file": "JetBrainsMono-Regular.ttf"
+  },
+  {
+    "family": "Kalam",
+    "file": "Kalam-Regular.ttf"
+  },
+  {
+    "family": "Kanit",
+    "file": "Kanit-Regular.ttf"
+  },
+  {
+    "family": "Kaushan Script",
+    "file": "KaushanScript-Regular.ttf"
+  },
+  {
+    "family": "Kosugi Maru",
+    "file": "KosugiMaru-Regular.ttf"
+  },
+  {
+    "family": "Lato",
+    "file": "Lato-Regular.ttf"
+  },
+  {
+    "family": "Libre Baskerville",
+    "file": "LibreBaskerville-Regular.ttf"
+  },
+  {
+    "family": "Lilita One",
+    "file": "LilitaOne-Regular.ttf"
+  },
+  {
+    "family": "Lobster",
+    "file": "Lobster-Regular.ttf"
+  },
+  {
+    "family": "Londrina Solid",
+    "file": "LondrinaSolid-Regular.ttf"
+  },
+  {
+    "family": "Lora",
+    "file": "Lora-Regular.ttf"
+  },
+  {
+    "family": "Luckiest Guy",
+    "file": "LuckiestGuy-Regular.ttf"
+  },
+  {
+    "family": "Marck Script",
+    "file": "MarckScript-Regular.ttf"
+  },
+  {
+    "family": "Merriweather Light 18pt",
+    "file": "Merriweather-Regular.ttf"
+  },
+  {
+    "family": "Monoton",
+    "file": "Monoton-Regular.ttf"
+  },
+  {
+    "family": "Montserrat",
+    "file": "Montserrat-Regular.ttf"
+  },
+  {
+    "family": "Mukta",
+    "file": "Mukta-Regular.ttf"
+  },
+  {
+    "family": "Mystery Quest",
+    "file": "MysteryQuest-Regular.ttf"
+  },
+  {
+    "family": "Nunito ExtraLight",
+    "file": "Nunito-Regular.ttf"
+  },
+  {
+    "family": "Orbitron",
+    "file": "Orbitron-Regular.ttf"
+  },
+  {
+    "family": "Oswald",
+    "file": "Oswald-Regular.ttf"
+  },
+  {
+    "family": "Outfit Thin",
+    "file": "Outfit-Regular.ttf"
+  },
+  {
+    "family": "Pacifico",
+    "file": "Pacifico-Regular.ttf"
+  },
+  {
+    "family": "Parisienne",
+    "file": "Parisienne-Regular.ttf"
+  },
+  {
+    "family": "Passion One",
+    "file": "PassionOne-Bold.ttf"
+  },
+  {
+    "family": "Patrick Hand",
+    "file": "PatrickHand-Regular.ttf"
+  },
+  {
+    "family": "Permanent Marker",
+    "file": "PermanentMarker-Regular.ttf"
+  },
+  {
+    "family": "Pirata One",
+    "file": "PirataOne-Regular.ttf"
+  },
+  {
+    "family": "Pixelify Sans",
+    "file": "PixelifySans-Variable.ttf"
+  },
+  {
+    "family": "Playfair Display",
+    "file": "PlayfairDisplay-Regular.ttf"
+  },
+  {
+    "family": "Poiret One",
+    "file": "PoiretOne-Regular.ttf"
+  },
+  {
+    "family": "Poppins",
+    "file": "Poppins-Regular.ttf"
+  },
+  {
+    "family": "Prata",
+    "file": "Prata-Regular.ttf"
+  },
+  {
+    "family": "Press Start 2P",
+    "file": "PressStart2P-Regular.ttf"
+  },
+  {
+    "family": "Prompt",
+    "file": "Prompt-Regular.ttf"
+  },
+  {
+    "family": "Quicksand Light",
+    "file": "Quicksand-Regular.ttf"
+  },
+  {
+    "family": "Raleway Thin",
+    "file": "Raleway-Regular.ttf"
+  },
+  {
+    "family": "Righteous",
+    "file": "Righteous-Regular.ttf"
+  },
+  {
+    "family": "Roboto",
+    "file": "Roboto-Regular.ttf"
+  },
+  {
+    "family": "Rubik Light",
+    "file": "Rubik-Regular.ttf"
+  },
+  {
+    "family": "Rubik Scribble",
+    "file": "RubikScribble-Regular.ttf"
+  },
+  {
+    "family": "Russo One",
+    "file": "RussoOne-Regular.ttf"
+  },
+  {
+    "family": "Sacramento",
+    "file": "Sacramento-Regular.ttf"
+  },
+  {
+    "family": "Satisfy",
+    "file": "Satisfy-Regular.ttf"
+  },
+  {
+    "family": "Secular One",
+    "file": "SecularOne-Regular.ttf"
+  },
+  {
+    "family": "Shadows Into Light Two",
+    "file": "ShadowsIntoLightTwo-Regular.ttf"
+  },
+  {
+    "family": "Shrikhand",
+    "file": "Shrikhand-Regular.ttf"
+  },
+  {
+    "family": "Silkscreen",
+    "file": "Silkscreen-Regular.ttf"
+  },
+  {
+    "family": "Space Grotesk",
+    "file": "SpaceGrotesk-Regular.ttf"
+  },
+  {
+    "family": "Space Mono",
+    "file": "SpaceMono-Regular.ttf"
+  },
+  {
+    "family": "Special Elite",
+    "file": "SpecialElite-Regular.ttf"
+  },
+  {
+    "family": "Spectral",
+    "file": "Spectral-Regular.ttf"
+  },
+  {
+    "family": "Staatliches",
+    "file": "Staatliches-Regular.ttf"
+  },
+  {
+    "family": "Syne",
+    "file": "Syne-Regular.ttf"
+  },
+  {
+    "family": "Titan One",
+    "file": "TitanOne-Regular.ttf"
+  },
+  {
+    "family": "Titillium Web",
+    "file": "TitilliumWeb-Regular.ttf"
+  },
+  {
+    "family": "Ubuntu",
+    "file": "Ubuntu-Regular.ttf"
+  },
+  {
+    "family": "Ultra",
+    "file": "Ultra-Regular.ttf"
+  },
+  {
+    "family": "UnifrakturMaguntia",
+    "file": "UnifrakturMaguntia-Regular.ttf"
+  },
+  {
+    "family": "VT323",
+    "file": "VT323-Regular.ttf"
+  },
+  {
+    "family": "Work Sans",
+    "file": "WorkSans-Regular.ttf"
+  },
+  {
+    "family": "Yellowtail",
+    "file": "Yellowtail-Regular.ttf"
+  },
+  {
+    "family": "Yeseva One",
+    "file": "YesevaOne-Regular.ttf"
+  },
+  {
+    "family": "Zen Tokyo Zoo",
+    "file": "ZenTokyoZoo-Regular.ttf"
+  }
+]

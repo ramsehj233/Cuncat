@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+package app.concat.editor.ui.editor
+
+import android.content.Context
+import android.graphics.Typeface
+import androidx.compose.ui.text.font.FontFamily
+import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
+
+/**
+ * Loads the 110+ bundled open-source fonts from `assets/fonts/manifest.json`
+ * and caches Android Typefaces / Compose FontFamilies so the Android Font Picker
+ * renders every font in its genuine typeface, matching the Rust title painter.
+ */
+object FontCatalog {
+    data class Entry(val family: String, val assetFile: String)
+
+    @Volatile private var cachedEntries: List<Entry>? = null
+    private val typefaces = ConcurrentHashMap<String, Typeface>()
+    private val composeFamilies = ConcurrentHashMap<String, FontFamily>()
+
+    fun entries(context: Context): List<Entry> {
+        cachedEntries?.let { return it }
+        val loaded = try {
+            val raw = context.assets.open("fonts/manifest.json").bufferedReader().use { it.readText() }
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val family = obj.optString("family")
+                    val file = obj.optString("file")
+                    if (family.isNotBlank() && file.isNotBlank()) add(Entry(family, file))
+                }
+            }
+        } catch (_: Exception) {
+            listOf(Entry("Hanken Grotesk", "HankenGrotesk-Regular.ttf"))
+        }
+        cachedEntries = loaded
+        return loaded
+    }
+
+    fun familyNames(context: Context): List<String> = entries(context).map { it.family }
+
+    fun typeface(context: Context, family: String): Typeface? {
+        val key = family.trim().lowercase()
+        typefaces[key]?.let { return it }
+        val match = entries(context).firstOrNull { it.family.equals(family.trim(), ignoreCase = true) } ?: return null
+        return try {
+            val tf = Typeface.createFromAsset(context.assets, "fonts/${match.assetFile}")
+            typefaces[key] = tf
+            tf
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun fontFamily(context: Context, family: String): FontFamily {
+        val key = family.trim().lowercase()
+        composeFamilies[key]?.let { return it }
+        val tf = typeface(context, family) ?: return FontFamily.SansSerif
+        return FontFamily(androidx.compose.ui.text.font.Typeface(tf)).also { composeFamilies[key] = it }
+    }
+}
+
+/** One ready-to-apply CapCut-style text template. */
+data class TextTemplate(
+    val id: String,
+    val name: String,
+    val sample: String,
+    val fontFamily: String,
+    val fontWeight: Double = 700.0,
+    val fontSize: Double = 0.09,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
+    val textCase: String = "original",
+    val align: String = "center",
+    val color: String = "#ffffff",
+    val opacity: Double = 1.0,
+    val shadow: Boolean = true,
+    val strokeWidth: Double = 0.0,
+    val strokeColor: String = "#000000",
+    val background: String = "",
+    val backgroundRadius: Double = 0.015,
+)
+
+/** 24 curated CapCut-style text templates using bundled fonts. */
+val TEXT_TEMPLATES = listOf(
+    TextTemplate("concat.youtube-bold", "YouTube Bold", "WATCH", "Montserrat", 900.0, 0.11, textCase = "upper", color = "#ffe01b", strokeWidth = 0.016, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.neon-cyan", "Neon Cyan", "NEON", "Orbitron", 700.0, 0.10, textCase = "upper", color = "#00f5ff", strokeWidth = 0.010, strokeColor = "#003866", shadow = true),
+    TextTemplate("concat.cinematic-gold", "Cinematic Gold", "CINEMA", "Cinzel", 600.0, 0.10, textCase = "upper", color = "#f2cf7e", shadow = true),
+    TextTemplate("concat.vlog-clean", "Vlog Clean", "Vlog", "Poppins", 700.0, 0.07, color = "#ffffff", background = "#0e1015b8", backgroundRadius = 0.022, shadow = false),
+    TextTemplate("concat.news-ticker", "Breaking News", "NEWS", "Oswald", 700.0, 0.07, textCase = "upper", align = "left", color = "#ffffff", background = "#d91e2ae8", backgroundRadius = 0.008, shadow = false),
+    TextTemplate("concat.luxury-serif", "Luxury Serif", "Vogue", "Playfair Display", 400.0, 0.115, color = "#faf6ee", shadow = true),
+    TextTemplate("concat.aesthetic-script", "Aesthetic", "Golden", "Dancing Script", 400.0, 0.11, color = "#ffe6eb", shadow = true),
+    TextTemplate("concat.gaming-arcade", "Arcade", "LVL UP", "Press Start 2P", 400.0, 0.07, textCase = "upper", color = "#6bff2b", strokeWidth = 0.012, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.pop-pink", "Pop Pink", "OMG!", "Lilita One", 400.0, 0.12, color = "#ff4da6", strokeWidth = 0.014, strokeColor = "#ffffff", shadow = true),
+    TextTemplate("concat.minimal-quote", "Quote", "Minimal", "Lora", 400.0, 0.075, italic = true, color = "#f4f4f6", background = "#111318a8", backgroundRadius = 0.018, shadow = false),
+    TextTemplate("concat.street-bold", "Street Bold", "STREET", "Russo One", 400.0, 0.105, textCase = "upper", color = "#ff6b1a", strokeWidth = 0.013, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.retro-neon", "Retro 80s", "RETRO", "Monoton", 400.0, 0.095, textCase = "upper", color = "#ff3df5", shadow = true),
+    TextTemplate("concat.impact", "Impact", "IMPACT", "Anton", 400.0, 0.14, textCase = "upper", color = "#ffffff", strokeWidth = 0.012, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.bold-caption", "Bold Caption", "Caption", "Montserrat", 900.0, 0.075, color = "#ffffff", strokeWidth = 0.012, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.lower-third", "Lower Third", "Name", "Hanken Grotesk", 600.0, 0.055, align = "left", color = "#10160a", background = "#c6f432", backgroundRadius = 0.012, shadow = false),
+    TextTemplate("concat.comic", "Comic Pop", "BOOM!", "Bangers", 400.0, 0.13, textCase = "upper", color = "#ffe600", strokeWidth = 0.015, strokeColor = "#e60026", shadow = true),
+    TextTemplate("concat.marker", "Marker", "Notes", "Permanent Marker", 400.0, 0.095, color = "#ffffff", shadow = true),
+    TextTemplate("concat.poster", "Poster", "POSTER", "Bebas Neue", 400.0, 0.13, textCase = "upper", color = "#f7f7f7", shadow = true),
+    TextTemplate("concat.editorial", "Editorial", "Story", "DM Serif Display", 400.0, 0.11, italic = true, color = "#fff4e0", shadow = true),
+    TextTemplate("concat.fashion", "Fashion", "STYLE", "Abril Fatface", 400.0, 0.11, textCase = "upper", color = "#ffffff", shadow = true),
+    TextTemplate("concat.diner", "Diner", "Classic", "Pacifico", 400.0, 0.10, color = "#ffcf70", strokeWidth = 0.008, strokeColor = "#4a1c00", shadow = true),
+    TextTemplate("concat.tech", "Cyber Tech", "SYSTEM", "Space Grotesk", 700.0, 0.085, textCase = "upper", color = "#cbf53f", background = "#0a0d12d8", backgroundRadius = 0.010, shadow = false),
+    TextTemplate("concat.code", "Terminal", "code()", "JetBrains Mono", 400.0, 0.068, color = "#50fa7b", background = "#181a24e0", backgroundRadius = 0.012, shadow = false),
+    TextTemplate("concat.clean", "Clean Subtitle", "Subtitle", "Inter", 600.0, 0.06, color = "#ffffff", background = "#00000090", backgroundRadius = 0.014, shadow = false),
+)

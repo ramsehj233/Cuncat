@@ -1,0 +1,13 @@
+id = "concat.retro-neon"
+name = "Retro 80s"
+language = "Latin"
+order = 14
+
+[style]
+content = "RETRO WAVE"
+fontFamily = "Monoton"
+fontWeight = 400
+fontSize = 0.095
+textCase = "upper"
+color = "#ff3df5"
+shadow = true

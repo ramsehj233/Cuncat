@@ -86,9 +86,6 @@ impl Preview {
         let duration = session.document().showing_end().display_seconds();
         self.duration_bits
             .store(duration.to_bits(), Ordering::Relaxed);
-        drop(api);
-        // The frame at the playhead, as the edit now is.
-        self.renderer.seek(self.playback.position_now());
         Ok(())
     }
 

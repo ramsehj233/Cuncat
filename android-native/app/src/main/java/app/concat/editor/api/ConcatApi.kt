@@ -195,6 +195,24 @@ class ConcatApi(val engine: EngineBridge) {
         (request(method("shapes.list")) as? JSONArray)?.objects()?.map { ShapeCard(it.getString("id"), it.getJSONObject("style")) }
             ?: emptyList()
 
+    /** `fonts.list`: every font family the engine can paint titles with. */
+    suspend fun fonts(): List<String> {
+        val arr = request(method("fonts.list")) as? JSONArray ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+    }
+
+    /** `clips.stabilizeAnalyse`: starts background camera-motion measurement for stabilized clips; returns job id. */
+    suspend fun clipsStabilizeAnalyse(path: String): String =
+        (request(method("clips.stabilizeAnalyse").put("path", path)) as JSONObject).getString("job")
+
+    suspend fun stabilizeCancel(job: String) = request(method("stabilize.cancel").put("job", job))
+
+    /** `clips.cutoutAnalyse`: starts background foreground-mask generation for cutout clips; returns job id. */
+    suspend fun clipsCutoutAnalyse(path: String): String =
+        (request(method("clips.cutoutAnalyse").put("path", path)) as JSONObject).getString("job")
+
+    suspend fun cutoutCancel(job: String) = request(method("cutout.cancel").put("job", job))
+
     /** `clips.bounds`: each title's and shape's painted block, by clip id. */
     suspend fun bounds(path: String): Map<String, ClipBounds> =
         (request(method("clips.bounds").put("path", path)) as? JSONArray)?.objects()?.associate {
@@ -401,8 +419,53 @@ object Commands {
 
     fun batch(commands: List<JSONObject>) = op("batch").put("commands", JSONArray().apply { commands.forEach { put(it) } })
 
+    /** Sets or removes camera stabilization on a video clip. */
+    fun setClipStabilize(clipId: String, stabilize: JSONObject?) =
+        op("setClipStabilize").put("clipId", clipId).put("stabilize", stabilize ?: JSONObject.NULL)
+
+    /** Sets or removes AI background removal cutout on a clip. */
+    fun setClipCutout(clipId: String, cutout: JSONObject?) =
+        op("setClipCutout").put("clipId", clipId).put("cutout", cutout ?: JSONObject.NULL)
+
     /** A title's style: the document's `TextStyle`; fields left out take its defaults. */
     fun textStyle(content: String, fontSize: Double, color: String, base: JSONObject? = null, fontWeight: Double? = null): JSONObject =
         JSONObject(base?.toString() ?: "{}").put("content", content).put("fontSize", fontSize).put("color", color)
             .apply { if (fontWeight != null) put("fontWeight", fontWeight) }
+
+    /** Builds a complete `TextStyle` preserving base fields and applying full typography, shadow, stroke, plate, and opacity. */
+    fun textStyleFull(
+        base: JSONObject? = null,
+        content: String,
+        fontFamily: String,
+        fontSize: Double,
+        fontWeight: Double,
+        italic: Boolean,
+        underline: Boolean,
+        strikethrough: Boolean,
+        textCase: String,
+        align: String,
+        color: String,
+        opacity: Double,
+        shadow: Boolean,
+        strokeWidth: Double,
+        strokeColor: String,
+        background: String,
+        backgroundRadius: Double,
+    ): JSONObject = JSONObject(base?.toString() ?: "{}")
+        .put("content", content)
+        .put("fontFamily", fontFamily)
+        .put("fontSize", fontSize.coerceIn(0.01, 0.5))
+        .put("fontWeight", fontWeight.coerceIn(100.0, 900.0))
+        .put("italic", italic)
+        .put("underline", underline)
+        .put("strikethrough", strikethrough)
+        .put("textCase", textCase)
+        .put("align", align)
+        .put("color", color)
+        .put("opacity", opacity.coerceIn(0.0, 1.0))
+        .put("shadow", shadow)
+        .put("strokeWidth", strokeWidth.coerceAtLeast(0.0))
+        .put("strokeColor", strokeColor)
+        .put("background", background)
+        .put("backgroundRadius", backgroundRadius.coerceAtLeast(0.0))
 }

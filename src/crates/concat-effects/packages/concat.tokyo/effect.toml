@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.tokyo"
+name = "Tokyo"
+kind = "filter"
+category = "Cinematic"
+order = 13
+description = "Electric midnight neon streets: cool cobalt-cyan shadows and vivid magenta highlights."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

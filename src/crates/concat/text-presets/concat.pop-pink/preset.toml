@@ -1,0 +1,14 @@
+id = "concat.pop-pink"
+name = "Pop Pink"
+language = "Latin"
+order = 11
+
+[style]
+content = "OMG!"
+fontFamily = "Lilita One"
+fontWeight = 400
+fontSize = 0.12
+color = "#ff4da6"
+strokeWidth = 0.014
+strokeColor = "#ffffff"
+shadow = true

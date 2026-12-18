@@ -4,12 +4,16 @@
 package app.concat.editor.ui.editor
 
 import android.app.Application
+import android.content.ContentValues
 import androidx.annotation.StringRes
 import app.concat.editor.R
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.view.Surface
@@ -29,6 +33,9 @@ import app.concat.editor.engine.PreviewBridge
 import app.concat.editor.export.ExportChoice
 import java.io.File
 import java.io.IOException
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +71,12 @@ data class EditorUi(
     val stickers: List<ShapeCard> = emptyList(),
     /** The cover the project names, painted; none while it names none (the timeline shows its first frame). */
     val cover: Bitmap? = null,
+    /** All available font families (110+ bundled open-source fonts + engine fonts). */
+    val fonts: List<String> = emptyList(),
+    /** Camera stabilization analysis progress (0..1), or null when idle. */
+    val stabilizing: Float? = null,
+    /** Background removal progress: Pair(fetchingModel, fraction 0..1), or null when idle. */
+    val cuttingOut: Pair<Boolean, Float>? = null,
 )
 
 /**
@@ -112,11 +125,19 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 say(error.message ?: t(R.string.phoneEditor_wouldNotOpen))
             }
         }
-        // The painted blocks of the titles and shapes, again whenever the
-        // project changes, so the transform box sits on what is drawn.
+        // The painted blocks of the titles and shapes: only re-queried when
+        // text/shape clips or canvas dimensions change, keeping video/filter/mask drags smooth.
         viewModelScope.launch {
-            ui.map { it.view }.distinctUntilChanged().collectLatest { view ->
-                if (view == null) return@collectLatest
+            ui.map { state ->
+                val v = state.view ?: return@map null
+                Triple(
+                    v.width,
+                    v.height,
+                    v.clips.filter { it.kind == ClipKind.Text || it.kind == ClipKind.Shape }
+                        .map { Triple(it.id, it.text?.toString(), it.name) },
+                )
+            }.distinctUntilChanged().collectLatest { key ->
+                if (key == null) return@collectLatest
                 try {
                     val bounds = api.bounds(path)
                     _ui.update { it.copy(bounds = bounds) }
@@ -155,6 +176,18 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             } catch (error: Exception) {
                 Log.w(TAG, "shapes.list failed", error)
             }
+        }
+        viewModelScope.launch {
+            val bundled = withContext(Dispatchers.IO) { FontCatalog.familyNames(getApplication()) }
+            val merged = LinkedHashSet<String>(bundled)
+            try {
+                merged.addAll(api.fonts())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "fonts.list failed; using bundled catalog", error)
+            }
+            _ui.update { it.copy(fonts = merged.toList()) }
         }
         // Scrubs, the latest one only: a drag sends far more than a frame can show.
         viewModelScope.launch(Dispatchers.IO) {
@@ -446,9 +479,17 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     private val reverses = JobTracker("reverse", ::onReverse)
+    private val stabilizes = JobTracker("stabilize", ::onStabilize)
+    private val cutouts = JobTracker("cutout", ::onCutout)
 
     init {
-        viewModelScope.launch { api.rawEvents.collect { reverses.offer(it) } }
+        viewModelScope.launch {
+            api.rawEvents.collect { event ->
+                reverses.offer(event)
+                stabilizes.offer(event)
+                cutouts.offer(event)
+            }
+        }
     }
 
     /**
@@ -500,6 +541,222 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 if (!event.wasCancelled()) say(event.errorMessage(t(R.string.phoneJobs_didNotWork)))
             }
         }
+    }
+
+    /** Turns camera stabilization on/off or updates its parameters, triggering background analysis when enabled. */
+    fun setStabilize(stabilize: JSONObject?) {
+        val clip = selectedClip() ?: return
+        viewModelScope.launch {
+            edits.withLock {
+                _ui.update { it.copy(busy = true) }
+                try {
+                    val view = apply(Commands.setClipStabilize(clip.id, stabilize))
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { ui ->
+                        ui.copy(
+                            view = view,
+                            selected = ui.selected?.takeIf { view.clip(it) != null },
+                            position = ui.position.coerceAtMost(view.duration),
+                        )
+                    }
+                    if (stabilize != null) startStabilizeAnalyse()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "stabilize failed", error)
+                    say(error.message ?: t(R.string.phoneEditor_didNotWork, t(R.string.clipInspector_stabilize)))
+                } finally {
+                    _ui.update { it.copy(busy = false) }
+                    saveSoon()
+                }
+            }
+        }
+    }
+
+    private fun startStabilizeAnalyse() {
+        _ui.update { it.copy(stabilizing = 0f) }
+        stabilizes.expect()
+        viewModelScope.launch {
+            try {
+                stabilizes.start(api.clipsStabilizeAnalyse(path))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                stabilizes.stop()
+                _ui.update { it.copy(stabilizing = null) }
+                Log.w(TAG, "clips.stabilizeAnalyse failed", error)
+            }
+        }
+    }
+
+    fun cancelStabilize() {
+        val job = stabilizes.job ?: return
+        viewModelScope.launch {
+            try {
+                api.stabilizeCancel(job)
+            } catch (error: Exception) {
+                Log.w(TAG, "stabilize cancel failed", error)
+            }
+        }
+    }
+
+    private fun onStabilize(event: JSONObject) {
+        when (event.optString("event")) {
+            "stabilize.progress" -> _ui.update {
+                it.copy(stabilizing = event.optDouble("fraction", 0.0).toFloat().coerceIn(0f, 1f))
+            }
+            "stabilize.done" -> {
+                stabilizes.stop()
+                _ui.update { it.copy(stabilizing = null) }
+                viewModelScope.launch(Dispatchers.IO) { preview?.refresh() }
+            }
+            "stabilize.failed" -> {
+                stabilizes.stop()
+                _ui.update { it.copy(stabilizing = null) }
+                if (!event.wasCancelled()) say(event.errorMessage(t(R.string.phoneJobs_didNotWork)))
+            }
+        }
+    }
+
+    /** Turns AI background removal on/off or updates its subject/feather; mutually exclusive with Chroma Key. */
+    fun setCutout(cutout: JSONObject?) {
+        val clip = selectedClip() ?: return
+        viewModelScope.launch {
+            edits.withLock {
+                _ui.update { it.copy(busy = true) }
+                try {
+                    val commands = mutableListOf<JSONObject>()
+                    if (cutout != null && clip.videoEffects.any { it.id == "concat.chroma-key" }) {
+                        val stripped = clip.videoEffects.filterNot { it.id == "concat.chroma-key" }.map { it.raw }
+                        commands += Commands.setChain(clip.id, "videoEffects", stripped)
+                    }
+                    commands += Commands.setClipCutout(clip.id, cutout)
+                    val cmd = if (commands.size == 1) commands[0] else Commands.batch(commands)
+                    val view = apply(cmd)
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { ui ->
+                        ui.copy(
+                            view = view,
+                            selected = ui.selected?.takeIf { view.clip(it) != null },
+                            position = ui.position.coerceAtMost(view.duration),
+                        )
+                    }
+                    if (cutout != null) startCutoutAnalyse()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "cutout failed", error)
+                    say(error.message ?: t(R.string.phoneEditor_didNotWork, t(R.string.clipInspector_removeBackground)))
+                } finally {
+                    _ui.update { it.copy(busy = false) }
+                    saveSoon()
+                }
+            }
+        }
+    }
+
+    private fun startCutoutAnalyse() {
+        _ui.update { it.copy(cuttingOut = false to 0f) }
+        cutouts.expect()
+        viewModelScope.launch {
+            try {
+                cutouts.start(api.clipsCutoutAnalyse(path))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                cutouts.stop()
+                _ui.update { it.copy(cuttingOut = null) }
+                Log.w(TAG, "clips.cutoutAnalyse failed", error)
+            }
+        }
+    }
+
+    fun cancelCutout() {
+        val job = cutouts.job ?: return
+        viewModelScope.launch {
+            try {
+                api.cutoutCancel(job)
+            } catch (error: Exception) {
+                Log.w(TAG, "cutout cancel failed", error)
+            }
+        }
+    }
+
+    private fun onCutout(event: JSONObject) {
+        when (event.optString("event")) {
+            "cutout.progress" -> _ui.update {
+                it.copy(
+                    cuttingOut = event.optBoolean("fetching", false) to event.optDouble("fraction", 0.0).toFloat().coerceIn(0f, 1f),
+                )
+            }
+            "cutout.done" -> {
+                cutouts.stop()
+                _ui.update { it.copy(cuttingOut = null) }
+                viewModelScope.launch(Dispatchers.IO) { preview?.refresh() }
+            }
+            "cutout.failed" -> {
+                cutouts.stop()
+                _ui.update { it.copy(cuttingOut = null) }
+                if (!event.wasCancelled()) say(event.errorMessage(t(R.string.phoneJobs_didNotWork)))
+            }
+        }
+    }
+
+    /** Turns Chroma Key (`concat.chroma-key`) on/off or adjusts its knobs; mutually exclusive with AI cutout. */
+    fun setChromaKey(
+        enabled: Boolean,
+        color: Double,
+        strength: Double,
+        shadows: Double,
+        feather: Double,
+        spill: Double,
+    ) {
+        val clip = selectedClip() ?: return
+        val existingIdx = clip.videoEffects.indexOfFirst { it.id == "concat.chroma-key" }
+        val chain = clip.videoEffects.map { JSONObject(it.raw.toString()) }.toMutableList()
+        if (!enabled) {
+            if (existingIdx < 0) return
+            chain.removeAt(existingIdx)
+            change(t(R.string.clipInspector_chromaKey)) { apply(Commands.setChain(clip.id, "videoEffects", chain)) }
+            return
+        }
+        val params = JSONObject()
+            .put("color", color)
+            .put("strength", strength)
+            .put("shadows", shadows)
+            .put("feather", feather)
+            .put("spill", spill)
+        val link = if (existingIdx >= 0) {
+            JSONObject(chain[existingIdx].toString()).put("enabled", true).put("params", params)
+        } else {
+            JSONObject().put("id", "concat.chroma-key").put("enabled", true).put("params", params)
+        }
+        if (existingIdx >= 0) chain[existingIdx] = link else chain.add(link)
+        change(t(R.string.clipInspector_chromaKey)) {
+            val cmds = mutableListOf<JSONObject>()
+            if (clip.cutout != null) cmds += Commands.setClipCutout(clip.id, null)
+            cmds += Commands.setChain(clip.id, "videoEffects", chain)
+            apply(if (cmds.size == 1) cmds[0] else Commands.batch(cmds))
+        }
+    }
+
+    /** Toggles or updates a clip audio processor (`concat.denoise`, `concat.enhance-voice`, `concat.loudness`). */
+    fun setAudioProcessor(packageId: String, enabled: Boolean, params: Map<String, Double> = emptyMap()) {
+        val clip = selectedClip() ?: return
+        val chain = clip.filters.map { JSONObject(it.raw.toString()) }.toMutableList()
+        val idx = chain.indexOfFirst { it.optString("id") == packageId }
+        if (!enabled) {
+            if (idx < 0) return
+            chain.removeAt(idx)
+        } else {
+            val obj = if (idx >= 0) JSONObject(chain[idx].toString()) else AppliedEffect.fresh(packageId)
+            obj.put("enabled", true)
+            val pObj = obj.optJSONObject("params") ?: JSONObject()
+            for ((k, v) in params) pObj.put(k, v)
+            obj.put("params", pObj)
+            if (idx >= 0) chain[idx] = obj else chain.add(obj)
+        }
+        change(t(R.string.clipInspector_reduceNoise)) { apply(Commands.setChain(clip.id, "filters", chain)) }
     }
 
     fun setSpeed(speed: Double) {
@@ -616,9 +873,14 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     /** The clip under the playhead on [trackId], selected: the Edit tool. */
     fun selectAtPlayhead(trackId: String?) {
         val view = _ui.value.view ?: return
+        if (view.clips.isEmpty()) {
+            say(t(R.string.phoneEditor_emptyTimeline))
+            return
+        }
         val at = _ui.value.position
         val clip = view.clips.firstOrNull { (trackId == null || it.trackId == trackId) && at >= it.start && at < it.end }
             ?: view.clips.filter { trackId == null || it.trackId == trackId }.minByOrNull { kotlin.math.abs(it.start - at) }
+            ?: view.clips.minByOrNull { kotlin.math.abs(it.start - at) }
         select(clip?.id)
     }
 
@@ -630,8 +892,6 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         val captions = lane?.captions
         change(t(R.string.common_text)) {
             if (existing != null && lane != null && captions != null) {
-                // A caption: its words are its own, its look is the lane's,
-                // and the lane's look restyles every caption on it - one edit.
                 val words = Commands.updateClip(existing.id, JSONObject().put("text", Commands.textStyle(content, fontSize, color, existing.text, fontWeight)))
                 val style = Commands.textStyle("", fontSize, color, captions.optJSONObject("style"), fontWeight)
                 val look = JSONObject(captions.toString()).put("style", style)
@@ -644,6 +904,95 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 view
             }
         }
+    }
+
+    /** Full text style save (font, weight, italic, underline, strike, case, align, shadow, stroke, plate, opacity). */
+    fun saveTextFull(clipId: String?, style: JSONObject) {
+        if (style.optString("content").isBlank()) return
+        val existing = _ui.value.view?.clip(clipId)
+        val lane = existing?.let { clip -> _ui.value.view?.tracks?.firstOrNull { it.id == clip.trackId } }
+        val captions = lane?.captions
+        change(t(R.string.common_text)) {
+            if (existing != null && lane != null && captions != null) {
+                val words = Commands.updateClip(existing.id, JSONObject().put("text", JSONObject(style.toString())))
+                val laneStyle = JSONObject(style.toString()).put("content", "")
+                val look = JSONObject(captions.toString()).put("style", laneStyle)
+                apply(Commands.batch(listOf(words, Commands.setCaptionLook(lane.id, look))))
+            } else if (existing != null) {
+                apply(Commands.updateClip(existing.id, JSONObject().put("text", style)))
+            } else {
+                val view = apply(Commands.addTextClip(_ui.value.position, style))
+                view.createdId?.let { id -> _ui.update { it.copy(selected = id) } }
+                view
+            }
+        }
+    }
+
+    /** Saves the currently selected frame at guaranteed HD resolution (short side >= 1080p, or native 4K) to Pictures/Concat. */
+    fun saveHdFrame() {
+        val view = _ui.value.view ?: return
+        if (view.clips.isEmpty()) {
+            say(t(R.string.phoneEditor_emptyTimeline))
+            return
+        }
+        pause()
+        val at = _ui.value.position
+        val (hdW, hdH) = hdFrameSize(view.width, view.height)
+        say(t(R.string.phoneEditor_savingFrame))
+        viewModelScope.launch {
+            val safeName = view.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").ifBlank { "Concat" }
+            val fileName = "$safeName-frame-${System.currentTimeMillis()}.png"
+            val tmpFile = File(getApplication<Application>().cacheDir, "frames/$fileName").apply { parentFile?.mkdirs() }
+            try {
+                api.previewFrameTo(path, at, tmpFile.absolutePath, hdW, hdH)
+                withContext(Dispatchers.IO) {
+                    publishImageToGallery(tmpFile, fileName, view.name.ifBlank { "Concat" })
+                    tmpFile.delete()
+                }
+                say(t(R.string.phoneEditor_savedHdFrame, hdW, hdH))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                tmpFile.delete()
+                Log.w(TAG, "saveHdFrame failed", error)
+                say(error.message ?: t(R.string.phoneEditor_didNotWork, t(R.string.previewPane_saveHdFrame)))
+            }
+        }
+    }
+
+    private fun publishImageToGallery(file: File, displayName: String, title: String): Uri {
+        val resolver = getApplication<Application>().contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.TITLE, title)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Concat")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            } else {
+                @Suppress("DEPRECATION")
+                val pictures = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Concat").apply { mkdirs() }
+                @Suppress("DEPRECATION")
+                put(MediaStore.Images.Media.DATA, File(pictures, displayName).absolutePath)
+            }
+        }
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        val uri = resolver.insert(collection, values) ?: error("the media store made no entry")
+        try {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 20) } }
+                ?: error("the media store would not open the entry")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            }
+        } catch (error: Exception) {
+            resolver.delete(uri, null, null)
+            throw error
+        }
+        return uri
     }
 
     // -- cover --
@@ -892,5 +1241,17 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         private const val COVER_SIDE = 160
         /** How long the edits pause before they are written, as on the desktop. */
         private const val SAVE_PAUSE_MS = 1500L
+
+        /** Guarantees HD output (>= 1080p on short side, keeping native if already >= HD, capped at 4096, even dims). */
+        internal fun hdFrameSize(width: Int, height: Int): Pair<Int, Int> {
+            val w = max(2, width).toDouble()
+            val h = max(2, height).toDouble()
+            val shortSide = min(w, h)
+            val up = if (shortSide < 1080.0) 1080.0 / shortSide else 1.0
+            val down = min(1.0, 4096.0 / max(w * up, h * up))
+            val scale = up * down
+            fun even(v: Double) = ((v / 2.0).roundToInt() * 2).coerceIn(2, 4096)
+            return even(w * scale) to even(h * scale)
+        }
     }
 }

@@ -104,15 +104,16 @@ import app.concat.editor.ui.theme.Motion
 import app.concat.editor.ui.theme.Radii
 import app.concat.editor.ui.theme.Spacing
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 /** Which row of tools shows when nothing is selected. */
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Animation, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Animation, Panel.TextEdit, Panel.Effects, Panel.Filters)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.TextEdit, Panel.Effects, Panel.Filters)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -283,6 +284,10 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 model.pause()
                                 inlineEdit = it
                             },
+                            maskEditing = panel == Panel.Mask,
+                            onCommitMask = { _, masks ->
+                                model.setLook(R.string.mask_title, JSONObject().put("masks", masks))
+                            },
                         )
                         inlineEdit?.let { id ->
                             view.clip(id)?.let { clip ->
@@ -307,6 +312,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 playing = ui.playing,
                 canUndo = view?.canUndo == true,
                 canRedo = view?.canRedo == true,
+                canSaveFrame = view?.clips?.isNotEmpty() == true,
                 keyframe = selected?.takeIf { it.placeable }?.let { clip ->
                     val at = ((ui.position - clip.start) / clip.duration.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
                     clip.keyedAt(at, 0.5 / ((view?.fps ?: 30.0) * clip.duration.coerceAtLeast(1e-6)))
@@ -315,6 +321,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 onPlay = model::togglePlay,
                 onUndo = model::undo,
                 onRedo = model::redo,
+                onSaveFrame = model::saveHdFrame,
                 onKeyframe = model::toggleKeyframe,
                 onFullscreen = { fullscreen = !fullscreen },
             )
@@ -355,17 +362,20 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                             val close = { panel = null }
                             when (shownPanel) {
                                 Panel.Speed -> selected?.let { SpeedPanel(it, model::setSpeed, close) }
-                                Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, close) }
+                                Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, model::setAudioProcessor, close) }
                                 Panel.Opacity -> selected?.let { OpacityPanel(it, model::setOpacity, close) }
                                 Panel.Fade -> selected?.let { FadePanel(it, model::setFades, close) }
                                 Panel.Crop -> selected?.let { CropPanel(it, { patch -> model.setLook(R.string.clipInspector_crop, patch) }, close) }
                                 Panel.Mask -> selected?.let { MaskPanel(it, { patch -> model.setLook(R.string.mask_title, patch) }, close) }
+                                Panel.Stabilize -> selected?.let { StabilizePanel(it, ui.stabilizing, model::setStabilize, model::cancelStabilize, close) }
+                                Panel.Cutout -> selected?.let { CutoutPanel(it, ui.cuttingOut, model::setCutout, model::cancelCutout, model::setChromaKey, close) }
                                 Panel.Animation -> selected?.let { AnimationPanel(it, { patch -> model.setLook(R.string.phoneClipLook_animation, patch) }, close) }
-                                Panel.TextNew -> TextPanel(null, { c, s, col, wt -> model.saveText(null, c, s, col, wt) }, close)
+                                Panel.TextNew -> TextPanel(null, ui.fonts, { style -> model.saveTextFull(null, style) }, close)
                                 Panel.TextEdit -> selected?.let { clip ->
                                     TextPanel(
                                         clip,
-                                        { c, s, col, wt -> model.saveText(clip.id, c, s, col, wt) },
+                                        ui.fonts,
+                                        { style -> model.saveTextFull(clip.id, style) },
                                         close,
                                         caption = view?.tracks?.firstOrNull { it.id == clip.trackId }?.captions != null,
                                     )
@@ -527,11 +537,13 @@ private fun Transport(
     playing: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
+    canSaveFrame: Boolean,
     keyframe: Boolean?,
     fullscreen: Boolean,
     onPlay: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onSaveFrame: () -> Unit,
     onKeyframe: () -> Unit,
     onFullscreen: () -> Unit,
 ) {
@@ -556,12 +568,13 @@ private fun Transport(
                     onKeyframe,
                     tint = if (keyframe) ConcatColors.accent else ConcatColors.fg,
                     size = 18.dp,
-                    box = 36.dp,
+                    box = 34.dp,
                 )
             }
-            IconAction(ConcatIcons.Undo, stringResource(R.string.studio_undo), onUndo, enabled = canUndo, size = 20.dp, box = 36.dp)
-            IconAction(ConcatIcons.Redo, stringResource(R.string.studio_redo), onRedo, enabled = canRedo, size = 20.dp, box = 36.dp)
-            IconAction(ConcatIcons.Maximize, stringResource(if (fullscreen) R.string.phoneEditor_leaveFullScreen else R.string.phoneEditor_fullScreen), onFullscreen, size = 18.dp, box = 36.dp,
+            IconAction(ConcatIcons.Image, stringResource(R.string.previewPane_saveHdFrame), onSaveFrame, enabled = canSaveFrame, size = 18.dp, box = 34.dp)
+            IconAction(ConcatIcons.Undo, stringResource(R.string.studio_undo), onUndo, enabled = canUndo, size = 19.dp, box = 34.dp)
+            IconAction(ConcatIcons.Redo, stringResource(R.string.studio_redo), onRedo, enabled = canRedo, size = 19.dp, box = 34.dp)
+            IconAction(ConcatIcons.Maximize, stringResource(if (fullscreen) R.string.phoneEditor_leaveFullScreen else R.string.phoneEditor_fullScreen), onFullscreen, size = 18.dp, box = 34.dp,
                 tint = if (fullscreen) ConcatColors.accent else ConcatColors.fg)
         }
     }
@@ -632,11 +645,11 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                 Tool(ConcatIcons.Image, stringResource(R.string.phoneEditor_overlay), onClick = a.addOverlay),
                 Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects) {
                     a.selectMain()
-                    a.openPanel(Panel.Effects)
+                    if (a.view?.clips?.isNotEmpty() == true) a.openPanel(Panel.Effects)
                 },
                 Tool(ConcatIcons.Filter, stringResource(R.string.mediaPane_filters), active = panel == Panel.Filters) {
                     a.selectMain()
-                    a.openPanel(Panel.Filters)
+                    if (a.view?.clips?.isNotEmpty() == true) a.openPanel(Panel.Filters)
                 },
                 Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)),
                 Tool(ConcatIcons.Transition, stringResource(R.string.mediaPane_transitions), active = panel == Panel.Transitions, onClick = open(Panel.Transitions)),
@@ -644,7 +657,7 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                 Tool(ConcatIcons.Slot, stringResource(R.string.clipInspector_background), active = panel == Panel.Background, onClick = open(Panel.Background)),
                 Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) {
                     a.selectMain()
-                    a.catalogue(Shelf.Effects, true)
+                    if (a.view?.clips?.isNotEmpty() == true) a.catalogue(Shelf.Effects, true)
                 },
                 Tool(ConcatIcons.Import, stringResource(R.string.common_media), onClick = a.addMedia),
             )
@@ -692,7 +705,14 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         if (picture) add(Tool(ConcatIcons.FlipH, stringResource(R.string.motion_flip), active = selected.flipH, onClick = m::flip))
         if (selected.placeable) add(Tool(ConcatIcons.Wand, stringResource(R.string.phoneClipLook_animation), active = panel == Panel.Animation, onClick = open(Panel.Animation)))
         if (picture) add(Tool(ConcatIcons.Frame, stringResource(R.string.clipInspector_crop), active = panel == Panel.Crop, onClick = open(Panel.Crop)))
-        if (picture) add(Tool(ConcatIcons.MaskCircle, stringResource(R.string.mask_title), active = panel == Panel.Mask, onClick = open(Panel.Mask)))
+        if (picture) add(Tool(ConcatIcons.MaskCircle, stringResource(R.string.mask_title), active = panel == Panel.Mask || selected.masks.isNotEmpty(), onClick = open(Panel.Mask)))
+        if (picture) {
+            val cutoutActive = panel == Panel.Cutout || selected.cutout != null || selected.videoEffects.any { it.id == "concat.chroma-key" && it.enabled }
+            add(Tool(ConcatIcons.Eraser, stringResource(R.string.clipInspector_removeBackground), active = cutoutActive, onClick = open(Panel.Cutout)))
+        }
+        if (selected.kind == ClipKind.Video) {
+            add(Tool(ConcatIcons.Fit, stringResource(R.string.clipInspector_stabilize), active = panel == Panel.Stabilize || selected.stabilize != null, onClick = open(Panel.Stabilize)))
+        }
         if (picture) add(Tool(ConcatIcons.Pause, stringResource(R.string.timelinePane_freeze), onClick = m::freeze))
         if (selected.kind == ClipKind.Video || selected.kind == ClipKind.Audio) {
             val running = a.reversing

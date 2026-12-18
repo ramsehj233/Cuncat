@@ -1,0 +1,12 @@
+id = "concat.aesthetic-script"
+name = "Aesthetic Script"
+language = "Latin"
+order = 9
+
+[style]
+content = "Golden Days"
+fontFamily = "Dancing Script"
+fontWeight = 400
+fontSize = 0.11
+color = "#ffe6eb"
+shadow = true

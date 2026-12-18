@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.clear"
+name = "Clear"
+kind = "filter"
+category = "Everyday"
+order = 8
+description = "Bright daylight clarity with clean whites, crisp detail and fresh natural colour."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

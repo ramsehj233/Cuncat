@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+[[probe]]
+name = "default"
+input = [0.30000, 0.20000, 0.12000, 1.00000]
+expect = [0.35177, 0.21685, 0.14201, 1.00000]

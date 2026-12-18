@@ -507,6 +507,21 @@ impl Api {
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),
+            Request::FontsList => Ok(Reply::Fonts(self.titles.font_families())),
+            Request::ClipsStabilizeAnalyse { path } => {
+                Ok(Reply::Started(self.analyse_stabilize(&path)?))
+            }
+            Request::StabilizeCancel { job } => {
+                self.cancel_stabilize(&job)?;
+                Ok(Reply::Done(Done {}))
+            }
+            Request::ClipsCutoutAnalyse { path } => {
+                Ok(Reply::Started(self.analyse_cutout(&path)?))
+            }
+            Request::CutoutCancel { job } => {
+                self.cancel_cutout(&job)?;
+                Ok(Reply::Done(Done {}))
+            }
             Request::ClipsBounds { path } => Ok(Reply::Bounds(self.bounds(&path)?)),
             Request::ProjectCover {
                 path,
@@ -1895,6 +1910,159 @@ impl Api {
             ));
         }
         self.reversers.cancel();
+        Ok(())
+    }
+
+    /// [`Request::ClipsStabilizeAnalyse`]: measures camera shake for every
+    /// stabilized clip on the active timeline that still needs it, on the
+    /// scheduler's background lane, so preview reflects stabilization live.
+    fn analyse_stabilize(&mut self, path: &str) -> Result<Started, ApiError> {
+        if self.stabilizers.is_busy() {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "a stabilization analysis is already running",
+            ));
+        }
+        let (project_path, steadies) = {
+            let session = self.session(path)?;
+            let project_path = session.path().to_owned();
+            let project_dir = PathBuf::from(&project_path);
+            let steadies: Vec<(String, StabilizeRequest)> =
+                Stabilizers::requests(&session.document(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
+                    .collect();
+            (project_path, steadies)
+        };
+        let started = Started {
+            job: self.jobs.mint(),
+            path: project_path.clone(),
+            output: String::new(),
+        };
+        let job = started.job.clone();
+        let events = Arc::clone(&self.events);
+        let stabilizers = Arc::clone(&self.stabilizers);
+        let monitor = self.monitor.clone();
+        self.background(started, "stabilize", move || {
+            for (media_id, request) in &steadies {
+                let mut last = -1.0f32;
+                let outcome = stabilizers.analyse(request, &mut |fraction| {
+                    if fraction - last >= 0.01 || fraction >= 1.0 {
+                        last = fraction;
+                        events(Event::StabilizeProgress {
+                            job: job.clone(),
+                            path: project_path.clone(),
+                            media_id: media_id.clone(),
+                            fraction,
+                        });
+                    }
+                });
+                if let Err(halt) = outcome {
+                    return Event::StabilizeFailed {
+                        job,
+                        path: project_path,
+                        error: halt_error(halt, "The stabilization analysis was cancelled"),
+                    };
+                }
+            }
+            monitor.forget_plan();
+            Event::StabilizeDone {
+                job,
+                path: project_path,
+            }
+        })
+    }
+
+    /// [`Request::StabilizeCancel`].
+    fn cancel_stabilize(&mut self, job: &str) -> Result<(), ApiError> {
+        self.jobs.reap(&self.book);
+        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job {job} is running"),
+            ));
+        }
+        self.stabilizers.cancel();
+        Ok(())
+    }
+
+    /// [`Request::ClipsCutoutAnalyse`]: finds foreground masks for every
+    /// cutout clip on the active timeline that still needs it, on the
+    /// scheduler's background lane, so preview shows background removal live.
+    fn analyse_cutout(&mut self, path: &str) -> Result<Started, ApiError> {
+        if self.cutouts.is_busy() {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "a background removal analysis is already running",
+            ));
+        }
+        let (project_path, masks) = {
+            let session = self.session(path)?;
+            let project_path = session.path().to_owned();
+            let project_dir = PathBuf::from(&project_path);
+            let masks: Vec<(String, AnalyseRequest)> =
+                Cutouts::requests(&session.document(), &project_dir)
+                    .into_iter()
+                    .filter(|(_, request)| Cutouts::outstanding(request) != 0)
+                    .collect();
+            (project_path, masks)
+        };
+        let started = Started {
+            job: self.jobs.mint(),
+            path: project_path.clone(),
+            output: String::new(),
+        };
+        let job = started.job.clone();
+        let events = Arc::clone(&self.events);
+        let cutouts = Arc::clone(&self.cutouts);
+        let monitor = self.monitor.clone();
+        self.background(started, "cutout", move || {
+            for (media_id, request) in &masks {
+                let mut last = -1.0f32;
+                let outcome = cutouts.analyse(request, &mut |progress| {
+                    let (fetching, fraction) = match progress {
+                        cutout::Progress::Fetching { received, total } => {
+                            (true, received as f32 / total.max(1) as f32)
+                        }
+                        cutout::Progress::Analysing(fraction) => (false, fraction),
+                    };
+                    if fetching || fraction - last >= 0.01 || fraction >= 1.0 {
+                        last = fraction;
+                        events(Event::CutoutProgress {
+                            job: job.clone(),
+                            path: project_path.clone(),
+                            media_id: media_id.clone(),
+                            fetching,
+                            fraction,
+                        });
+                    }
+                });
+                if let Err(halt) = outcome {
+                    return Event::CutoutFailed {
+                        job,
+                        path: project_path,
+                        error: halt_error(halt, "The background removal analysis was cancelled"),
+                    };
+                }
+            }
+            monitor.forget_plan();
+            Event::CutoutDone {
+                job,
+                path: project_path,
+            }
+        })
+    }
+
+    /// [`Request::CutoutCancel`].
+    fn cancel_cutout(&mut self, job: &str) -> Result<(), ApiError> {
+        self.jobs.reap(&self.book);
+        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job {job} is running"),
+            ));
+        }
+        self.cutouts.cancel();
         Ok(())
     }
 

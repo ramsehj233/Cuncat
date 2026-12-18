@@ -1,0 +1,17 @@
+id = "concat.news-ticker"
+name = "Breaking News"
+language = "Latin"
+order = 7
+offsetY = 0.34
+
+[style]
+content = "BREAKING NEWS"
+fontFamily = "Oswald"
+fontWeight = 400
+fontSize = 0.068
+textCase = "upper"
+color = "#ffffff"
+background = "#d91e2ae8"
+backgroundRadius = 0.008
+align = "left"
+shadow = false

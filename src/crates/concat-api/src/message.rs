@@ -393,6 +393,38 @@ pub enum Request {
     /// card's `style` as the command's, so it lands as the window's would.
     #[serde(rename = "shapes.list")]
     ShapesList,
+    /// Every font family the title painter knows, in alphabetical order:
+    /// the bundled 100+ Google Fonts plus the system's fonts.
+    #[serde(rename = "fonts.list")]
+    FontsList,
+    /// Measures camera shake for every stabilized clip on the active timeline
+    /// that still needs it, as a job: [`Event::StabilizeProgress`] as it goes,
+    /// ending in [`Event::StabilizeDone`] or [`Event::StabilizeFailed`].
+    #[serde(rename = "clips.stabilizeAnalyse")]
+    ClipsStabilizeAnalyse {
+        /// The project folder.
+        path: String,
+    },
+    /// Stops the running stabilization measurement.
+    #[serde(rename = "stabilize.cancel")]
+    StabilizeCancel {
+        /// The job [`Started`] named.
+        job: String,
+    },
+    /// Finds cutout masks for every background-removed clip on the active
+    /// timeline that still needs it, as a job: [`Event::CutoutProgress`] as it
+    /// goes, ending in [`Event::CutoutDone`] or [`Event::CutoutFailed`].
+    #[serde(rename = "clips.cutoutAnalyse")]
+    ClipsCutoutAnalyse {
+        /// The project folder.
+        path: String,
+    },
+    /// Stops the running cutout analysis.
+    #[serde(rename = "cutout.cancel")]
+    CutoutCancel {
+        /// The job [`Started`] named.
+        job: String,
+    },
     /// Every speech model on offer, for hearing (captions) and for reading
     /// aloud (speech), whether each is downloaded, and the voices.
     #[serde(rename = "models.list")]
@@ -793,6 +825,8 @@ pub enum Reply {
     Models(ModelsInfo),
     /// [`Request::ShapesList`].
     Shapes(Vec<ShapeCard>),
+    /// [`Request::FontsList`].
+    Fonts(Vec<String>),
     /// [`Request::CaptionsStyles`].
     CaptionStyles(Vec<CaptionStyleInfo>),
     /// [`Request::ClipsBounds`].
@@ -1344,7 +1378,7 @@ impl From<Result<Reply, ApiError>> for Response {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all_fields = "camelCase")]
 pub enum Event {
-    /// A cutout's masks are being found ahead of an export.
+    /// A cutout's masks are being found.
     #[serde(rename = "cutout.progress")]
     CutoutProgress {
         /// The job.
@@ -1358,7 +1392,25 @@ pub enum Event {
         /// How far along, `0..=1`.
         fraction: f32,
     },
-    /// A stabilized clip's media is being measured ahead of an export.
+    /// Cutout analysis finished; masks are cached and ready for preview.
+    #[serde(rename = "cutout.done")]
+    CutoutDone {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+    },
+    /// Cutout analysis did not finish.
+    #[serde(rename = "cutout.failed")]
+    CutoutFailed {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+        /// Why.
+        error: ApiError,
+    },
+    /// A stabilized clip's media is being measured.
     #[serde(rename = "stabilize.progress")]
     StabilizeProgress {
         /// The job.
@@ -1369,6 +1421,24 @@ pub enum Event {
         media_id: String,
         /// How far along, `0..=1`.
         fraction: f32,
+    },
+    /// Stabilization measurement finished; motion is cached and ready for preview.
+    #[serde(rename = "stabilize.done")]
+    StabilizeDone {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+    },
+    /// Stabilization measurement did not finish.
+    #[serde(rename = "stabilize.failed")]
+    StabilizeFailed {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+        /// Why.
+        error: ApiError,
     },
     /// The export moved on.
     #[serde(rename = "export.progress")]
@@ -1570,7 +1640,11 @@ impl Event {
     pub fn job(&self) -> &str {
         match self {
             Event::CutoutProgress { job, .. }
+            | Event::CutoutDone { job, .. }
+            | Event::CutoutFailed { job, .. }
             | Event::StabilizeProgress { job, .. }
+            | Event::StabilizeDone { job, .. }
+            | Event::StabilizeFailed { job, .. }
             | Event::ExportProgress { job, .. }
             | Event::ExportDone { job, .. }
             | Event::ExportFailed { job, .. }

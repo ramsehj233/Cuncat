@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.misty"
+name = "Misty"
+kind = "filter"
+category = "Vibe"
+order = 9
+description = "Soft foggy morning haze with airy lifted shadows and cool muted tones."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

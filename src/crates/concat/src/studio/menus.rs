@@ -377,6 +377,26 @@ pub(super) fn match_commands(source: &Item, copy: ItemId, shift: TickDur) -> Vec
     edits
 }
 
+/// Ensures a saved frame is at least Full HD (1080p on its shorter side),
+/// keeping the timeline's native resolution when already HD or higher (e.g. 4K),
+/// preserving aspect ratio with even dimensions, capped to `MAX_SIDE`.
+fn hd_frame_size((w, h): (u32, u32)) -> (u32, u32) {
+    let w = w.max(2);
+    let h = h.max(2);
+    let short = w.min(h);
+    let long = w.max(h);
+    let min_hd = 1080u32;
+    let max_side = concat_core::frame::MAX_SIDE;
+    if short >= min_hd {
+        return (w.min(max_side) & !1, h.min(max_side) & !1);
+    }
+    let up = f64::from(min_hd) / f64::from(short);
+    let cap = f64::from(max_side) / f64::from(long);
+    let scale = up.min(cap).max(1.0);
+    let even = |v: f64| ((v.round() as u32).clamp(2, max_side)) & !1;
+    (even(f64::from(w) * scale), even(f64::from(h) * scale))
+}
+
 impl Studio {
     // ── edits from menus and the tray ──
 
@@ -487,7 +507,7 @@ impl Studio {
         else {
             return;
         };
-        let (width, height) = self.output_size();
+        let (width, height) = hd_frame_size(self.output_size());
         let frame = doc_view::sequence(self.doc()).map(|sequence| sequence.frame.clone());
         let (color_space, canvas) =
             frame.map_or((concat_export::ColorSpace::Sdr, [0, 0, 0, 255]), |f| {

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.pull-in"
+name = "Pull In"
+kind = "transition"
+category = "Zoom"
+order = 1
+description = "Snappy forward camera pull-in with smooth directional speed streak."
+
+[transition]
+entry = "effect.wgsl"
+xfade = "zoomin"
+fallback = "cross-fade"

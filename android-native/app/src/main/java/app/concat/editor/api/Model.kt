@@ -119,6 +119,10 @@ data class Clip(
     val opacity: Double = 1.0,
     val muted: Boolean = false,
     val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    val stretchX: Double = 1.0,
+    val stretchY: Double = 1.0,
+    val blend: String = "normal",
     val fadeIn: Double = 0.0,
     val fadeOut: Double = 0.0,
     /** The instants keyed, `0..=1` into the clip, of each property that has keys. */
@@ -129,6 +133,10 @@ data class Clip(
     val masks: List<JSONObject> = emptyList(),
     /** The entrance (`in`), exit (`out`) and loop (`loop`), or none. */
     val motion: JSONObject? = null,
+    /** Camera shake stabilization settings (`smoothness`, `maxZoom`, `keepRotation`, `tripod`), or none. */
+    val stabilize: JSONObject? = null,
+    /** AI background removal settings (`mode`, `subject`, `feather`, `strokes`), or none. */
+    val cutout: JSONObject? = null,
 ) {
     val end get() = start + duration
 
@@ -237,12 +245,18 @@ data class ProjectView(
                         opacity = it.optDouble("opacity", 1.0).takeIf { v -> !v.isNaN() } ?: 1.0,
                         muted = it.optBoolean("muted"),
                         flipH = it.optBoolean("flipH"),
+                        flipV = it.optBoolean("flipV"),
+                        stretchX = it.optDouble("stretchX", 1.0).takeIf { v -> !v.isNaN() } ?: 1.0,
+                        stretchY = it.optDouble("stretchY", 1.0).takeIf { v -> !v.isNaN() } ?: 1.0,
+                        blend = it.optString("blend", "normal").ifEmpty { "normal" },
                         fadeIn = it.optDouble("fadeIn", 0.0).takeIf { v -> !v.isNaN() } ?: 0.0,
                         fadeOut = it.optDouble("fadeOut", 0.0).takeIf { v -> !v.isNaN() } ?: 0.0,
                         keys = keysOf(it.optJSONArray("keys")),
                         crop = it.optJSONObject("crop"),
                         masks = it.optJSONArray("masks")?.let { list -> (0 until list.length()).mapNotNull { i -> list.optJSONObject(i) } }.orEmpty(),
                         motion = it.optJSONObject("motion"),
+                        stabilize = it.optJSONObject("stabilize"),
+                        cutout = it.optJSONObject("cutout"),
                     )
                 }.sortedBy { it.start },
                 createdId = json.optString("createdId").ifEmpty { null },

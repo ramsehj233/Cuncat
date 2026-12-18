@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.wave-transition"
+name = "Liquid Wave"
+kind = "transition"
+category = "Distort"
+order = 10
+description = "Flowing sinusoidal liquid wave ripples seamlessly across the cut."
+
+[[param]]
+key = "amplitude"
+label = "Amplitude"
+min = 0
+max = 100
+default = 50
+step = 1
+unit = "%"
+
+[transition]
+entry = "effect.wgsl"
+xfade = "dissolve"
+fallback = "cross-fade"

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.vibrant-hd"
+name = "Vibrant HD"
+kind = "filter"
+category = "Everyday"
+order = 17
+description = "Punchy high-definition pop with vivid colour and skin-safe crisp contrast."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

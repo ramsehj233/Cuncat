@@ -95,7 +95,7 @@ export component TextPanel inherits VerticalLayout {
     property <float> offset-y;
     property <int> weight-index;
 
-    property <[float]> weights: [400, 500, 600, 700];
+    property <[float]> weights: [400, 500, 600, 700, 900];
     /// The label column of the rows whose label is two words.
     property <length> label-w: 74px;
     property <float> frame-w: Math.max(1, root.selected.frame-width);
@@ -118,7 +118,8 @@ export component TextPanel inherits VerticalLayout {
         root.h-mode = root.box-h > 0 ? 0 : 1;
         root.offset-x = root.selected.offset-x;
         root.offset-y = root.selected.offset-y;
-        root.weight-index = root.selected.font-weight >= 700 ? 3
+        root.weight-index = root.selected.font-weight >= 850 ? 4
+            : root.selected.font-weight >= 700 ? 3
             : root.selected.font-weight >= 600 ? 2
             : root.selected.font-weight >= 500 ? 1 : 0;
     }
@@ -445,7 +446,7 @@ export component TextPanel inherits VerticalLayout {
             label: I18n.t("textPanel.fontWeight");
             label-width: root.label-w;
             Select {
-                options: [I18n.t("textPanel.regular"), I18n.t("common.medium"), I18n.t("textPanel.semibold"), I18n.t("textPanel.bold")];
+                options: [I18n.t("textPanel.regular"), I18n.t("common.medium"), I18n.t("textPanel.semibold"), I18n.t("textPanel.bold"), I18n.t("textPanel.black")];
                 current <=> root.weight-index;
                 changed(index) => {
                     root.set(ClipField.font-weight, root.weights[index]);

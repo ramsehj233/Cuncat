@@ -1,0 +1,14 @@
+id = "concat.minimal-quote"
+name = "Minimal Quote"
+language = "Latin"
+order = 12
+
+[style]
+content = "Stay curious."
+fontFamily = "Lora"
+fontWeight = 400
+fontSize = 0.075
+color = "#f4f4f6"
+background = "#111318a8"
+backgroundRadius = 0.018
+shadow = false

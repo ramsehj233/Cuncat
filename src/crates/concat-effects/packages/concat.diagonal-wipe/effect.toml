@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.diagonal-wipe"
+name = "Diagonal Wipe"
+kind = "transition"
+category = "Wipe"
+order = 12
+description = "A clean 45-degree diagonal sweep from top-left to bottom-right."
+
+[[param]]
+key = "softness"
+label = "Softness"
+min = 0.0
+max = 0.3
+default = 0.05
+step = 0.01
+
+[transition]
+entry = "effect.wgsl"
+xfade = "diagtl"
+fallback = "cross-fade"

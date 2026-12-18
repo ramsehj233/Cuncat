@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.burn-transition"
+name = "White Burn"
+kind = "transition"
+category = "Light"
+order = 9
+description = "High-energy overexposed white-amber photographic flash burn between clips."
+
+[[param]]
+key = "heat"
+label = "Heat"
+min = 0
+max = 100
+default = 70
+step = 1
+unit = "%"
+
+[transition]
+entry = "effect.wgsl"
+xfade = "fadewhite"
+fallback = "cross-fade"

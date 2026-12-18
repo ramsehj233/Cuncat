@@ -1,0 +1,16 @@
+id = "concat.youtube-bold"
+name = "YouTube Bold"
+language = "Latin"
+order = 3
+offsetY = 0.28
+
+[style]
+content = "WATCH THIS"
+fontFamily = "Montserrat"
+fontWeight = 900
+fontSize = 0.11
+textCase = "upper"
+color = "#ffe01b"
+strokeWidth = 0.016
+strokeColor = "#000000"
+shadow = true

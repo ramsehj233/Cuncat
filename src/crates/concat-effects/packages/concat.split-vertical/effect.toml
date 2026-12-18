@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.split-vertical"
+name = "Split Vertical"
+kind = "transition"
+category = "Slide"
+order = 6
+description = "The outgoing picture parts vertically top and bottom to reveal the next shot."
+
+[transition]
+entry = "effect.wgsl"
+xfade = "vertopen"
+fallback = "cross-fade"

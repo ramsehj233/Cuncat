@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.paris"
+name = "Paris"
+kind = "filter"
+category = "Portrait"
+order = 14
+description = "Chic editorial portrait tone: soft warm cream highlights and flattering dusty-rose skin."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

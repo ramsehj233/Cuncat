@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.black-forest"
+name = "Black Forest"
+kind = "filter"
+category = "Scenery"
+order = 11
+description = "Deep moody Nordic pine greens and dramatic shadowed terrain."
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

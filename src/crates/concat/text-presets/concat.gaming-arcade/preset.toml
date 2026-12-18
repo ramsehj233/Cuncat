@@ -1,0 +1,15 @@
+id = "concat.gaming-arcade"
+name = "Gaming Arcade"
+language = "Latin"
+order = 10
+
+[style]
+content = "LEVEL UP"
+fontFamily = "Press Start 2P"
+fontWeight = 400
+fontSize = 0.07
+textCase = "upper"
+color = "#6bff2b"
+strokeWidth = 0.012
+strokeColor = "#000000"
+shadow = true

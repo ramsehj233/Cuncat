@@ -1,0 +1,15 @@
+id = "concat.street-bold"
+name = "Street Bold"
+language = "Latin"
+order = 13
+
+[style]
+content = "STREET STYLE"
+fontFamily = "Russo One"
+fontWeight = 400
+fontSize = 0.105
+textCase = "upper"
+color = "#ff6b1a"
+strokeWidth = 0.013
+strokeColor = "#000000"
+shadow = true

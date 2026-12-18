@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.dracula"
+name = "Dracula"
+kind = "filter"
+category = "Cinematic"
+order = 2
+intensity = "mood"
+aliases = ["dracula"]
+description = "Gothic midnight grade: deep indigo-violet shadows, pale cool tones and rich crimson reds."
+
+[[param]]
+key = "mood"
+label = "Mood"
+min = 0
+max = 100
+default = 75
+step = 1
+unit = "%"
+
+[[param]]
+key = "red_pop"
+label = "Red Pop"
+min = 0
+max = 100
+default = 60
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
