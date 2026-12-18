@@ -298,8 +298,8 @@ fun PreviewOverlay(
                         else -> MaskGrip.Body
                     }
                     down.consume()
-                    val startMp = activeMask
-                    var nowMp = startMp
+                    val startMp: MaskPlacement = activeMask
+                    var nowMp: MaskPlacement = startMp
                     val startCentre = mBox.centre
                     val grabbed = down.position - startCentre
                     var travelled = 0f
