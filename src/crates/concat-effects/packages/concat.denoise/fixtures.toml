@@ -1,13 +1,13 @@
 [[case]]
 name = "default"
-chain = "afftdn=nf=-35.0:nr=21.0"
+chain = "highpass=f=92,afftdn=nr=30.4:nf=-29.0:tn=1,agate=threshold=0.0160:ratio=3.6:attack=8:release=160"
 
 [[case]]
 name = "minimum"
 at = "min"
-chain = "afftdn=nf=-20.0:nr=6.0"
+chain = "highpass=f=50,afftdn=nr=8.0:nf=-50.0:tn=1,agate=threshold=0.0020:ratio=1.5:attack=8:release=160"
 
 [[case]]
 name = "maximum"
 at = "max"
-chain = "afftdn=nf=-50.0:nr=36.0"
+chain = "highpass=f=110,afftdn=nr=40.0:nf=-20.0:tn=1,agate=threshold=0.0220:ratio=4.5:attack=8:release=160"

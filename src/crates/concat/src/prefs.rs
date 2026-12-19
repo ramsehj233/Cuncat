@@ -67,6 +67,10 @@ const BY_ENTRY: [&str; 3] = ["voiceover", "server", "keybinds"];
 /// for a 1x desk where 100 reads small and 125 is a size too far.
 pub const UI_SCALES: [u32; 6] = [100, 110, 125, 150, 175, 200];
 
+/// Auto-save cadence options (in seconds) offered in Settings > General.
+/// `2` is near-instant (debounced 1.5 s after edits pause); the rest wait that many seconds.
+pub const AUTO_SAVE_SECONDS: [u32; 4] = [2, 15, 30, 60];
+
 /// A title's look as the settings file keeps it: every field of a title,
 /// colours as `#rrggbb` or `#rrggbbaa`. A field missing from the file is
 /// the default title's.
@@ -414,6 +418,10 @@ pub struct Preferences {
     /// the Hub; see concat_host::packs. `None` is on. Off, no request is
     /// made and the shelves keep the packs they already have.
     pub library_sync: Option<bool>,
+    /// Whether edits are automatically saved to disk; `None` is on.
+    pub auto_save: Option<bool>,
+    /// Auto-save delay in seconds (`AUTO_SAVE_SECONDS`); `None` is 2 seconds.
+    pub auto_save_secs: Option<u32>,
     /// Drawing in software: the window and the compositor on the
     /// platform's software rasteriser (WARP, lavapipe) instead of the GPU,
     /// as the person chose in Settings > General or with `concat
@@ -615,6 +623,27 @@ impl Preferences {
     /// Whether the library's packs are fetched; see `library_sync`.
     pub fn syncs_library(&self) -> bool {
         self.library_sync.unwrap_or(true)
+    }
+
+    /// Whether edits are automatically written to disk; `None` is on.
+    pub fn auto_saves(&self) -> bool {
+        self.auto_save.unwrap_or(true)
+    }
+
+    /// Auto-save interval in seconds (always one of [`AUTO_SAVE_SECONDS`]).
+    pub fn auto_save_secs(&self) -> u32 {
+        self.auto_save_secs
+            .filter(|secs| AUTO_SAVE_SECONDS.contains(secs))
+            .unwrap_or(AUTO_SAVE_SECONDS[0])
+    }
+
+    /// Index of [`Self::auto_save_secs`] in [`AUTO_SAVE_SECONDS`] for Settings > General.
+    pub fn auto_save_index(&self) -> i32 {
+        let secs = self.auto_save_secs();
+        AUTO_SAVE_SECONDS
+            .iter()
+            .position(|&choice| choice == secs)
+            .unwrap_or(0) as i32
     }
 
     /// Which of `names` — the theme's accents, in its order — the remembered

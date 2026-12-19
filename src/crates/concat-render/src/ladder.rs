@@ -77,7 +77,19 @@ impl Ladder {
         if self.gpu.as_ref().is_some_and(|gpu| gpu.lost()) {
             self.recover();
         }
-        self.gpu.as_ref().map(WgpuCompositor::sibling)
+        let attempt = {
+            let gpu = self.gpu.as_ref()?;
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.sibling()))
+        };
+        match attempt {
+            Ok(sibling) => Some(sibling),
+            Err(_) => {
+                self.recover();
+                self.gpu.as_ref().and_then(|next| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| next.sibling())).ok()
+                })
+            }
+        }
     }
 
     /// Whether frames are drawn on the CPU, slower and without effects.

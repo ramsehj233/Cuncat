@@ -480,6 +480,7 @@ fun Timeline(
                     drawClip(
                         measurer, glyphs, media, projectPath, view, clip, x(clip.start), x(clip.end), row,
                         alpha = if (beingMoved) 0.3f else 1f,
+                        position = position,
                     )
                 }
             }
@@ -512,7 +513,7 @@ fun Timeline(
                     }
                     val left = x(moving.start)
                     val right = x(moving.start + moving.duration)
-                    drawClip(measurer, glyphs, media, projectPath, view, clip, left, right, row, alpha = 0.92f)
+                    drawClip(measurer, glyphs, media, projectPath, view, clip, left, right, row, alpha = 0.92f, position = position)
                     drawSelection(measurer, clip.copy(start = moving.start, duration = moving.duration), left, right, row, 1f)
                 }
                 moving.snappedAt?.let { at ->
@@ -701,7 +702,7 @@ private fun kindGlyph(glyphs: TimelineGlyphs, clip: Clip): VectorPainter = when 
     ClipKind.Other -> glyphs.shapes
 }
 
-/** One clip on its lane: filmstrip, waveform or kind colour, with its badges. */
+/** One clip on its lane: filmstrip, waveform or kind colour, with its badges and keyframe diamonds. */
 private fun DrawScope.drawClip(
     measurer: TextMeasurer,
     glyphs: TimelineGlyphs,
@@ -713,6 +714,7 @@ private fun DrawScope.drawClip(
     right: Float,
     row: LaneRow,
     alpha: Float,
+    position: Double,
 ) {
     if (right < 0 || left > size.width) return
     val kind = KindColors.of(clip.kind)
@@ -781,6 +783,32 @@ private fun DrawScope.drawClip(
     if (clip.videoEffects.isNotEmpty() && clip.kind != ClipKind.Transition && width > 18.dp.toPx()) {
         drawCircle(ConcatColors.accent, 3.dp.toPx(), Offset(box.right - 7.dp.toPx(), box.top + 7.dp.toPx()))
     }
+
+    // CapCut-style keyframe diamonds along the clip's time span.
+    if (clip.hasKeyframes && clip.duration > 1e-6 && width > 10.dp.toPx()) {
+        val keyTimes = clip.allKeyTimes()
+        val fps = view.fps.coerceAtLeast(1.0)
+        val tol = 0.5 / (fps * clip.duration)
+        val headRel = (position - clip.start) / clip.duration
+        val ky = if (row.height >= 36.dp.toPx()) box.bottom - 8.dp.toPx() else box.center.y
+        val spanPx = right - left
+        for (at in keyTimes) {
+            val kx = left + (at * spanPx).toFloat()
+            if (kx < -8f || kx > size.width + 8f) continue
+            val onHead = position >= clip.start - 1e-4 && position <= clip.end + 1e-4 && abs(headRel - at) <= tol
+            val r = (if (onHead) 5.dp else 4.dp).toPx()
+            val diamond = Path().apply {
+                moveTo(kx, ky - r)
+                lineTo(kx + r, ky)
+                lineTo(kx, ky + r)
+                lineTo(kx - r, ky)
+                close()
+            }
+            val fill = if (onHead) Color(0xFFFFD60A) else ConcatColors.accent
+            drawPath(diamond, fill.copy(alpha = alpha))
+            drawPath(diamond, Color.Black.copy(alpha = 0.85f * alpha), style = Stroke(width = 1.2.dp.toPx()))
+        }
+    }
 }
 
 /** A small dark pill with white text; its width. */
@@ -800,10 +828,10 @@ private fun DrawScope.drawBadge(measurer: TextMeasurer, text: String, at: Offset
 private fun DrawScope.drawFilmstrip(media: MediaCache, file: String, clip: Clip, box: Rect, alpha: Float) {
     val tile = box.height
     val tilesWanted = ceil(box.width / tile).toInt().coerceAtLeast(1)
-    val count = MediaCache.bucket(tilesWanted).coerceAtMost(60)
+    val count = MediaCache.bucket(tilesWanted).coerceAtMost(24)
     val from = if (clip.kind == ClipKind.Image) 0.0 else clip.sourceStart
     val to = if (clip.kind == ClipKind.Image) 0.0 else clip.sourceStart + clip.duration * clip.speed
-    val key = StripKey(file, round2(from), round2(to), count, tile.roundToInt().coerceIn(16, 240))
+    val key = StripKey(file, round2(from), round2(to), count, tile.roundToInt().coerceIn(16, 72))
     val strip: ImageBitmap = media.strip(key) ?: return
     val stripCount = max(1, (strip.width.toFloat() / max(1, strip.height) + 0.5f).toInt()).let { guess ->
         // The strip is `count` tiles wide; a nearest stand-in may hold another count.

@@ -63,30 +63,40 @@ impl Preview {
     /// Reads the edit again from the API and hands it to playback and the
     /// picture: call it after every edit sent through the API.
     pub fn refresh(&self) -> Result<(), MobileError> {
-        let api = lock(&self.api);
-        let session = api
-            .open_session(&self.path)
-            .map_err(|error| MobileError::Failed {
-                reason: error.message,
-            })?;
-        // The titles, captions and shapes too, which the flattening leaves
-        // out: painted once at the timeline's size and held in memory.
-        let mut clips = session.flattened_clips();
-        clips.extend(
-            api.title_pictures(&self.path)
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let api = lock(&self.api);
+            let session = api
+                .open_session(&self.path)
                 .map_err(|error| MobileError::Failed {
                     reason: error.message,
-                })?,
-        );
-        let clips = Arc::new(clips);
-        let specs = audio_specs(&clips);
-        self.playback
-            .set_clips(std::path::PathBuf::from(session.path()), specs);
-        self.renderer.edit(clips, session.frame());
-        let duration = session.document().showing_end().display_seconds();
-        self.duration_bits
-            .store(duration.to_bits(), Ordering::Relaxed);
-        Ok(())
+                })?;
+            // The titles, captions and shapes too, which the flattening leaves
+            // out: painted once at the timeline's size and held in memory.
+            let mut clips = session.flattened_clips();
+            clips.extend(
+                api.title_pictures(&self.path)
+                    .map_err(|error| MobileError::Failed {
+                        reason: error.message,
+                    })?,
+            );
+            let clips = Arc::new(clips);
+            let specs = audio_specs(&clips);
+            self.playback
+                .set_clips(std::path::PathBuf::from(session.path()), specs);
+            self.renderer.edit(clips, session.frame());
+            let duration = session.document().showing_end().display_seconds();
+            self.duration_bits
+                .store(duration.to_bits(), Ordering::Relaxed);
+            Ok(())
+        }));
+        match result {
+            Ok(outcome) => outcome,
+            Err(payload) => {
+                let reason = crate::panic_message(payload);
+                log::error!("preview refresh panicked (recovered): {reason}");
+                Err(MobileError::Failed { reason })
+            }
+        }
     }
 
     /// Where the last clip ends, in seconds, as of the last refresh.

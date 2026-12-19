@@ -770,6 +770,28 @@ class FakeEngineBridge(context: Context) : EngineBridge {
                 }
             }
             "addTrack" -> addTrack(session, top = !command.optBoolean("bottom"))
+            "addLayerClip" -> {
+                val start = max(0.0, command.getDouble("start"))
+                val length = command.optDouble("duration", 5.0).takeIf { !it.isNaN() } ?: 5.0
+                val sound = command.optBoolean("sound", false)
+                val track = command.optString("trackId").takeIf { !command.isNull("trackId") && it.isNotEmpty() }
+                    ?: firstFreeAbove(start, start + length)
+                val id = mint("c")
+                val pkg = command.getString("effectId")
+                val link = JSONObject().put("id", pkg).put("params", JSONObject()).put("enabled", true)
+                val clipObj = JSONObject().put("id", id).put("trackId", track).put("mediaId", "")
+                    .put("name", command.optString("name").ifBlank { pkg })
+                    .put("kind", if (sound) "soundLayer" else "layer")
+                    .put("start", start).put("duration", length).put("sourceStart", 0.0)
+                    .put("volume", 1.0).put("speed", 1.0).put("opacity", 1.0)
+                if (sound) {
+                    clipObj.put("filters", JSONArray().put(link))
+                } else {
+                    clipObj.put("videoEffects", JSONArray().put(link))
+                }
+                clips.put(clipObj)
+                id
+            }
             "addTransitionClip" -> {
                 val start = max(0.0, command.getDouble("start"))
                 val length = command.optDouble("duration", 1.0).takeIf { !it.isNaN() } ?: 1.0
@@ -880,7 +902,8 @@ class FakeEngineBridge(context: Context) : EngineBridge {
                 val at = command.getDouble("at").coerceIn(0.0, 1.0)
                 val keys = (clip.optJSONArray("keys") ?: JSONArray()).objectsList()
                     .filterNot { it.optString("property") == property && kotlin.math.abs(it.optDouble("at") - at) < 0.002 }
-                val added = keys + JSONObject().put("property", property).put("at", at).put("value", command.getDouble("value")).put("ease", "linear")
+                val easeArr = command.optJSONArray("ease") ?: JSONArray().put(0.0).put(0.0).put(1.0).put(1.0)
+                val added = keys + JSONObject().put("property", property).put("at", at).put("value", command.getDouble("value")).put("ease", easeArr)
                 clip.put("keys", JSONArray().apply { added.sortedWith(compareBy({ it.optString("property") }, { it.optDouble("at") })).forEach { put(it) } })
                 null
             }
@@ -890,6 +913,14 @@ class FakeEngineBridge(context: Context) : EngineBridge {
                 val at = command.getDouble("at")
                 val kept = (clip.optJSONArray("keys") ?: JSONArray()).objectsList()
                     .filterNot { it.optString("property") == property && kotlin.math.abs(it.optDouble("at") - at) < 0.002 }
+                clip.put("keys", JSONArray().apply { kept.forEach { put(it) } })
+                null
+            }
+            "clearClipKeys" -> {
+                val clip = clip(command.getString("clipId")) ?: return null
+                val property = command.getString("property")
+                val kept = (clip.optJSONArray("keys") ?: JSONArray()).objectsList()
+                    .filterNot { it.optString("property") == property }
                 clip.put("keys", JSONArray().apply { kept.forEach { put(it) } })
                 null
             }

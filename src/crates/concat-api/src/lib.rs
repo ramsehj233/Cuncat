@@ -2258,10 +2258,24 @@ impl ExportJob {
     /// The whole job, start to end, on the thread it is called from. The
     /// slot is held until this returns, so the next export waits its turn.
     fn run(self, slot: concat_host::jobs::Job) {
-        let outcome = self
-            .masks(&slot)
-            .and_then(|()| self.steadies(&slot))
-            .and_then(|()| self.draw(&slot));
+        let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.masks(&slot)
+                .and_then(|()| self.steadies(&slot))
+                .and_then(|()| self.draw(&slot))
+        })) {
+            Ok(outcome) => outcome,
+            Err(payload) => {
+                let message = if let Some(text) = payload.downcast_ref::<&str>() {
+                    (*text).to_owned()
+                } else if let Some(text) = payload.downcast_ref::<String>() {
+                    text.clone()
+                } else {
+                    "Unexpected internal error during export".to_owned()
+                };
+                log::error!("export job {} panicked (caught): {message}", self.name);
+                Err(Halt::Failed(message))
+            }
+        };
         let event = match outcome {
             Ok(output) => Event::ExportDone {
                 job: self.name.clone(),
@@ -2292,18 +2306,18 @@ impl ExportJob {
         let mut progress = |progress: export::Progress| {
             (self.events)(Event::progress(&self.name, &self.path, progress));
         };
+        // Always release idle preview decoders before exporting (both in-process
+        // on Android and worker-process on desktop) so MediaCodec / hardware
+        // decoder & encoder sessions are immediately available to the export.
+        concat_host::scheduler()
+            .pool()
+            .close_idle(std::time::Duration::ZERO);
         let order = match &self.render {
             Render::Here(request) => {
                 return export::run(request, slot.cancel_flag(), progress);
             }
             Render::Apart(order) => order,
         };
-        // The idle preview decoders let go first, as the window's export
-        // does: the chip has few decoder sessions, and the worker's own
-        // decoders need them.
-        concat_host::scheduler()
-            .pool()
-            .close_idle(std::time::Duration::ZERO);
         if let Some(program) = concat_host::export_apart::program()
             && let Some(result) =
                 concat_host::export_apart::run(program, order, slot.cancel_flag(), &mut progress)

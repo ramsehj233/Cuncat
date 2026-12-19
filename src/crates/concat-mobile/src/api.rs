@@ -147,26 +147,39 @@ fn call_with(api: &Mutex<Api>, request: &str) -> String {
             )));
         }
     };
-    let Ok(mut api) = api.lock() else {
-        return refused(ApiError::failed(
-            "the editor's API stopped after an earlier failure; restart the app",
-        ));
-    };
-    match api.dispatch(request) {
-        Response::Result(Reply::View(view)) => {
-            let session = path.as_deref().and_then(|path| api.open_session(path).ok());
-            // A request that names no folder (`project.create`) has its
-            // document read back from the view.
-            let document = match session {
-                Some(session) => session.document(),
-                None => match view.document() {
-                    Ok(document) => document,
-                    Err(why) => return written(&crate::view::unread(why)),
-                },
-            };
-            crate::view::reply(&view, &document).to_string()
+    let mut api = match api.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            log::warn!("the editor API lock was poisoned after an earlier failure; recovering");
+            api.clear_poison();
+            poisoned.into_inner()
         }
-        response => written(&response),
+    };
+    let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match api.dispatch(request) {
+            Response::Result(Reply::View(view)) => {
+                let session = path.as_deref().and_then(|path| api.open_session(path).ok());
+                // A request that names no folder (`project.create`) has its
+                // document read back from the view.
+                let document = match session {
+                    Some(session) => session.document(),
+                    None => match view.document() {
+                        Ok(document) => document,
+                        Err(why) => return written(&crate::view::unread(why)),
+                    },
+                };
+                crate::view::reply(&view, &document).to_string()
+            }
+            response => written(&response),
+        }
+    }));
+    match reply {
+        Ok(json) => json,
+        Err(payload) => {
+            let detail = crate::panic_message(payload);
+            log::error!("editor API request panicked (recovered cleanly): {detail}");
+            refused(ApiError::failed(detail))
+        }
     }
 }
 

@@ -55,6 +55,8 @@ export component TextPanel inherits VerticalLayout {
     callback import-font();
     /// Keep this title's look for new titles and captions.
     callback set-default();
+    /// Apply this title's look (font, weight, color, shadow, stroke, plate) to every text clip on the timeline.
+    callback apply-to-all();
     /// The words field is to take the caret - the title was double-clicked
     /// on the stage - and `focus-taken` says that it has.
     in property <bool> focus-wanted;
@@ -439,6 +441,16 @@ export component TextPanel inherits VerticalLayout {
                 label: I18n.t("textPanel.useForNewTitles");
                 ghost: true;
                 clicked => { root.set-default(); }
+            }
+        }
+
+        Row {
+            label: "";
+            label-width: root.label-w;
+            Button {
+                label: I18n.t("textPanel.applyToAll");
+                ghost: true;
+                clicked => { root.apply-to-all(); }
             }
         }
 

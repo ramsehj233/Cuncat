@@ -66,23 +66,37 @@ import androidx.compose.foundation.rememberScrollState
 import app.concat.editor.export.ExportState
 import app.concat.editor.ui.Palette
 
-/** Settings, then progress and Cancel, then Share: the export from start to end. */
+/** Settings, destination folder picker, progress + Cancel, then Share: the export from start to end. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportSheet(model: EditorViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val state by model.exports.state.collectAsStateWithLifecycle()
+    val destLabel by model.exports.destinationLabel.collectAsStateWithLifecycle()
     val editor by model.ui.collectAsStateWithLifecycle()
     var choice by remember { mutableStateOf(model.exports.lastChoice) }
-    // The progress notification needs the permission from API 33; the
-    // export runs either way.
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    // Request POST_NOTIFICATIONS (API 33+) and legacy WRITE_EXTERNAL_STORAGE (API <= 28 only).
+    // On Android 10+ (API 29+), export stages to internal cacheDir and publishes via MediaStore / SAF without storage permission.
+    val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         model.export(choice)
     }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.exports.setDestination(uri)
+    }
     fun start() {
-        val needs = Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needs) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) else model.export(choice)
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT <= 28 && destLabel == null &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (needed.isNotEmpty()) askPermissions.launch(needed.toTypedArray()) else model.export(choice)
     }
     val close = {
         model.exports.dismiss()
@@ -108,6 +122,27 @@ fun ExportSheet(model: EditorViewModel, onDismiss: () -> Unit) {
                     ExportChips(ExportQuality.entries, choice.quality, { stringResource(it.label) }) {
                         choice = choice.copy(quality = it)
                     }
+                    ExportLabel(stringResource(R.string.phoneExport_location))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            destLabel ?: stringResource(R.string.phoneExport_defaultLocation),
+                            color = Palette.text,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = { pickFolder.launch(null) }) {
+                            Text(stringResource(R.string.phoneExport_chooseFolder), fontSize = 12.sp)
+                        }
+                        if (destLabel != null) {
+                            OutlinedButton(onClick = { model.exports.setDestination(null) }) {
+                                Text(stringResource(R.string.phoneExport_resetLocation), fontSize = 12.sp)
+                            }
+                        }
+                    }
                     if (view != null && view.duration > 0) {
                         val bytes = choice.estimate(view.width, view.height, view.fps, view.duration)
                         Text(stringResource(R.string.phoneExport_estimate, sizeLabel(bytes)), color = Palette.muted, fontSize = 12.sp)
@@ -119,7 +154,13 @@ fun ExportSheet(model: EditorViewModel, onDismiss: () -> Unit) {
                     LinearProgressIndicator(progress = { now.fraction }, modifier = Modifier.fillMaxWidth())
                     Text(stringResource(R.string.phoneSheets_progress, (now.fraction * 100).toInt(), now.stage), color = Palette.muted, fontSize = 12.sp)
                     Text(stringResource(R.string.phoneSheets_carriesOn), color = Palette.muted, fontSize = 12.sp)
-                    OutlinedButton(onClick = model.exports::cancel, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.common_cancel)) }
+                    OutlinedButton(
+                        onClick = model.exports::cancel,
+                        enabled = !now.cancelling,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(if (now.cancelling) R.string.phoneExport_cancelling else R.string.phoneExport_cancelExport))
+                    }
                 }
                 is ExportState.Done -> {
                     Text(stringResource(R.string.phoneSheets_exported), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -132,7 +173,16 @@ fun ExportSheet(model: EditorViewModel, onDismiss: () -> Unit) {
                 }
                 is ExportState.Failed -> {
                     Text(stringResource(if (now.cancelled) R.string.phoneSheets_cancelled else R.string.phoneSheets_failed), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    if (!now.cancelled) Text(now.message, color = Palette.muted, fontSize = 12.sp)
+                    if (!now.cancelled && now.message.isNotBlank()) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .background(Color(0x22FF453A), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0x66FF453A), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                        ) {
+                            Text(now.message, color = Palette.text, fontSize = 12.sp)
+                        }
+                    }
                     Button(onClick = { model.exports.dismiss() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.phoneCommon_back)) }
                 }
             }

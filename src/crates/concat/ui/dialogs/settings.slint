@@ -70,6 +70,10 @@ export struct SettingsData {
     /// 6 Version, 7 Shortcuts
     tab: int,
     language: int,
+    /// automatic saving of project progress after edits
+    auto-save: bool,
+    /// index into AUTO_SAVE_SECONDS (0 = instant 2s, 1 = 15s, 2 = 30s, 3 = 1 min)
+    auto-save-interval: int,
     /// what the log records: 0 errors only, 1 warnings, 2 normal, 3
     /// debug, 4 everything
     log-level: int,
@@ -699,6 +703,8 @@ export component SettingsDialog inherits Sheet {
     /// then the sizes in `data.scales` order.
     callback size-picked(index: int);
     callback playhead-stops-changed(on: bool);
+    callback auto-save-changed(on: bool);
+    callback auto-save-interval-changed(index: int);
     callback click-moves-playhead-changed(on: bool);
     /// The steps a scrub moves in, as a row of the dropdown; see
     /// `playhead-step`.
@@ -947,6 +953,30 @@ export component SettingsDialog inherits Sheet {
                     choice: root.data.language;
                     open: false;
                     chose(index) => { root.language-changed(index); }
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.autoSave");
+                    hint: I18n.t("settings.autoSaveHint");
+                    switchable: true;
+                    on: root.data.auto-save;
+                    open: false;
+                    switched(on) => { root.auto-save-changed(on); }
+                }
+
+                if root.data.auto-save: DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.autoSaveInterval");
+                    choices: [
+                        I18n.t("settings.autoSaveInstant"),
+                        I18n.t1("settings.autoSaveSec", "15"),
+                        I18n.t1("settings.autoSaveSec", "30"),
+                        I18n.t("settings.autoSave1Min"),
+                    ];
+                    choice: root.data.auto-save-interval;
+                    open: false;
+                    chose(index) => { root.auto-save-interval-changed(index); }
                 }
 
                 // What the log records. Normal is what a bug report needs

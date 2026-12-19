@@ -377,11 +377,19 @@ object Commands {
             .put("offsetY", offsetY).put("rotation", rotation)
 
     /** One key on one property ("scale", "offsetX", "offsetY", "rotation", "opacity", "volume"), [at] 0..1 into the clip. */
-    fun setClipKey(clipId: String, property: String, at: Double, value: Double) =
+    fun setClipKey(clipId: String, property: String, at: Double, value: Double, ease: List<Double>? = null) =
         op("setClipKey").put("clipId", clipId).put("property", property).put("at", at).put("value", value)
+            .apply {
+                if (ease != null && ease.size == 4) {
+                    put("ease", JSONArray().apply { ease.forEach { put(it) } })
+                }
+            }
 
     fun clearClipKey(clipId: String, property: String, at: Double) =
         op("clearClipKey").put("clipId", clipId).put("property", property).put("at", at)
+
+    fun clearClipKeys(clipId: String, property: String) =
+        op("clearClipKeys").put("clipId", clipId).put("property", property)
 
     /** What fills the frame behind the lowest picture: `{"kind":"none"}`, `{"kind":"blur","amount":..}`, `{"kind":"color","color":"#rrggbb"}`. */
     fun setTimelineBackground(timelineId: String, background: JSONObject) =
@@ -407,6 +415,18 @@ object Commands {
     /** A file made a template's slot, or back. */
     fun setMediaPlaceholder(mediaId: String, placeholder: Boolean) =
         op("setMediaPlaceholder").put("mediaId", mediaId).put("placeholder", placeholder)
+
+    /** A filter or effect overlay layer (`ClipKind.Layer` / `SoundLayer`) over all lanes beneath it. */
+    fun addLayerClip(
+        effectId: String,
+        name: String,
+        start: Double,
+        duration: Double? = null,
+        sound: Boolean = false,
+        trackId: String? = null,
+    ) = op("addLayerClip").put("effectId", effectId).put("name", name).put("start", start)
+        .put("sound", sound).put("trackId", trackId ?: JSONObject.NULL)
+        .apply { if (duration != null) put("duration", duration) }
 
     /** A transition as a clip of its own over the lanes beneath it. */
     fun addTransitionClip(transitionId: String, name: String, start: Double, duration: Double? = null, trackId: String? = null) =

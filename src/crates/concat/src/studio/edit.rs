@@ -647,11 +647,21 @@ impl Studio {
     }
 
     fn schedule_autosave(&mut self) {
-        // A second and a half after the last change, not after the first:
+        if !self.prefs.auto_saves() {
+            self.autosave.stop();
+            return;
+        }
+        let secs = self.prefs.auto_save_secs();
+        let delay = if secs <= 2 {
+            std::time::Duration::from_millis(1500)
+        } else {
+            std::time::Duration::from_secs(u64::from(secs))
+        };
+        // Debounced after the last change, not after the first:
         // a drag that commits ten edits saves once.
         self.autosave.start(
             slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(1500),
+            delay,
             || {
                 crate::host::Shell::with(|shell, app| {
                     shell.studio.borrow_mut().save(false);
@@ -659,6 +669,17 @@ impl Studio {
                 });
             },
         );
+    }
+
+    /// Applies updated Auto-Save preferences immediately on the open project.
+    pub fn on_autosave_prefs_changed(&mut self) {
+        if self.prefs.auto_saves() {
+            if self.dirty {
+                self.schedule_autosave();
+            }
+        } else {
+            self.autosave.stop();
+        }
     }
 
     /// Writes the document, on the save lane. `announce` says so on

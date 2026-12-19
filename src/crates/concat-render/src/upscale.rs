@@ -295,6 +295,9 @@ impl Upscaler {
             }),
         )
         .ok()?;
+        device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+            log::error!("upscaler GPU error: {error}");
+        }));
         Self::on(device, queue, layers, scale, side, half)
     }
 
@@ -606,9 +609,17 @@ impl Upscaler {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sent.send(result);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| format!("upscaler: the device did not finish: {error}"))?;
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.device.poll(wgpu::PollType::wait_indefinitely())
+        })) {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                return Err(format!("upscaler: the device did not finish: {error}"));
+            }
+            Err(_) => {
+                return Err("upscaler: the GPU device was lost".to_owned());
+            }
+        }
         mapped
             .recv()
             .map_err(|_| "upscaler: the device never answered".to_owned())?

@@ -88,8 +88,15 @@ data class MediaItem(
     val placeholder: Boolean = false,
 )
 
-/** One lane; [captions] is a caption lane's shared look (`{style, offsetY}`), none for any other. */
+/** One track; [captions] is a caption lane's shared look (`{style, offsetY}`), none for any other. */
 data class Track(val id: String, val visible: Boolean, val muted: Boolean, val captions: JSONObject? = null)
+
+/** One keyframe point on a clip property: relative instant `0..=1`, value, and cubic-bezier ease `[x1, y1, x2, y2]`. */
+data class ClipKey(
+    val at: Double,
+    val value: Double,
+    val ease: List<Double> = listOf(0.0, 0.0, 1.0, 1.0),
+)
 
 data class Clip(
     val id: String,
@@ -127,6 +134,8 @@ data class Clip(
     val fadeOut: Double = 0.0,
     /** The instants keyed, `0..=1` into the clip, of each property that has keys. */
     val keys: Map<String, List<Double>> = emptyMap(),
+    /** Full keyframe points (instant, value, easing curve) for each keyed property. */
+    val keyPoints: Map<String, List<ClipKey>> = emptyMap(),
     /** The crop (`left`, `top`, `right`, `bottom`, each `0..1` cut off), or none. */
     val crop: JSONObject? = null,
     /** The masks, top first, as the document holds them. */
@@ -143,8 +152,75 @@ data class Clip(
     /** Whether the preview can move it about: a title, a picture, a layer over the main track. */
     val placeable get() = kind == ClipKind.Text || kind == ClipKind.Shape || kind == ClipKind.Image || kind == ClipKind.Video || kind == ClipKind.Other
 
-    /** Whether any property is keyed within half a frame of [at] (0..1 into the clip). */
+    /** Whether keyframes can animate this clip (placement/opacity, overlay opacity, or audio volume). */
+    val keyframeable get() = placeable || kind == ClipKind.Audio || kind == ClipKind.Layer
+
+    /** Whether any property on this clip has at least one keyframe. */
+    val hasKeyframes get() = keys.values.any { it.isNotEmpty() }
+
+    /** Whether any property is keyed within [tolerance] of [at] (0..1 into the clip). */
     fun keyedAt(at: Double, tolerance: Double): Boolean = keys.values.any { list -> list.any { kotlin.math.abs(it - at) <= tolerance } }
+
+    /** Distinct sorted keyframe instants (0..1) across all animated properties of this clip. */
+    fun allKeyTimes(tolerance: Double = 1e-4): List<Double> {
+        val sorted = keys.values.flatten().sorted()
+        if (sorted.isEmpty()) return emptyList()
+        val out = ArrayList<Double>(sorted.size)
+        for (t in sorted) {
+            if (out.isEmpty() || kotlin.math.abs(t - out.last()) > tolerance) out += t
+        }
+        return out
+    }
+
+    /** Evaluates [property]'s keyframed value at relative instant [at] (0..1), falling back to [fallback]. */
+    fun valueAt(property: String, at: Double, fallback: Double): Double {
+        val list = keyPoints[property]?.takeIf { it.isNotEmpty() } ?: return fallback
+        if (list.size == 1 || at <= list.first().at) return list.first().value
+        if (at >= list.last().at) return list.last().value
+        for (i in 0 until list.size - 1) {
+            val a = list[i]
+            val b = list[i + 1]
+            if (at >= a.at && at <= b.at) {
+                val span = b.at - a.at
+                if (span <= 1e-9) return b.value
+                val raw = ((at - a.at) / span).coerceIn(0.0, 1.0)
+                val eased = evalBezierEase(raw, a.ease)
+                return a.value + (b.value - a.value) * eased
+            }
+        }
+        return list.last().value
+    }
+
+    /** Returns the easing curve of the keyframe at [at] (within [tolerance]), or linear if none. */
+    fun easeAt(at: Double, tolerance: Double): List<Double> {
+        for (list in keyPoints.values) {
+            val hit = list.firstOrNull { kotlin.math.abs(it.at - at) <= tolerance }
+            if (hit != null) return hit.ease
+        }
+        return listOf(0.0, 0.0, 1.0, 1.0)
+    }
+}
+
+private fun evalBezierEase(t: Double, ease: List<Double>): Double {
+    if (ease.size < 4) return t
+    val x1 = ease[0].coerceIn(0.0, 1.0)
+    val y1 = ease[1]
+    val x2 = ease[2].coerceIn(0.0, 1.0)
+    val y2 = ease[3]
+    if (kotlin.math.abs(x1 - y1) < 1e-4 && kotlin.math.abs(x2 - y2) < 1e-4) return t
+    fun sample(u: Double, p1: Double, p2: Double): Double {
+        val inv = 1.0 - u
+        return 3.0 * inv * inv * u * p1 + 3.0 * inv * u * u * p2 + u * u * u
+    }
+    var lo = 0.0
+    var hi = 1.0
+    var u = t
+    repeat(10) {
+        val x = sample(u, x1, x2)
+        if (x < t) lo = u else hi = u
+        u = 0.5 * (lo + hi)
+    }
+    return sample(u, y1, y2)
 }
 
 /** `EditorView`: what every project and edit method replies with. */
@@ -252,6 +328,7 @@ data class ProjectView(
                         fadeIn = it.optDouble("fadeIn", 0.0).takeIf { v -> !v.isNaN() } ?: 0.0,
                         fadeOut = it.optDouble("fadeOut", 0.0).takeIf { v -> !v.isNaN() } ?: 0.0,
                         keys = keysOf(it.optJSONArray("keys")),
+                        keyPoints = keyPointsOf(it.optJSONArray("keys")),
                         crop = it.optJSONObject("crop"),
                         masks = it.optJSONArray("masks")?.let { list -> (0 until list.length()).mapNotNull { i -> list.optJSONObject(i) } }.orEmpty(),
                         motion = it.optJSONObject("motion"),
@@ -269,6 +346,24 @@ data class ProjectView(
             if (json == null) return emptyMap()
             return json.objects().filter { !it.optDouble("at").isNaN() }
                 .groupBy({ it.optString("property") }, { it.optDouble("at") })
+        }
+
+        private fun keyPointsOf(json: JSONArray?): Map<String, List<ClipKey>> {
+            if (json == null) return emptyMap()
+            return json.objects()
+                .filter { !it.optDouble("at").isNaN() && !it.optDouble("value").isNaN() }
+                .groupBy({ it.optString("property") }) { obj ->
+                    val easeArr = obj.optJSONArray("ease")
+                    val ease = if (easeArr != null && easeArr.length() == 4) {
+                        List(4) { idx ->
+                            easeArr.optDouble(idx).takeIf { !it.isNaN() } ?: if (idx < 2) 0.0 else 1.0
+                        }
+                    } else {
+                        listOf(0.0, 0.0, 1.0, 1.0)
+                    }
+                    ClipKey(obj.optDouble("at"), obj.optDouble("value"), ease)
+                }
+                .mapValues { (_, list) -> list.sortedBy { it.at } }
         }
     }
 }

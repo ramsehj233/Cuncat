@@ -79,6 +79,7 @@ import app.concat.editor.ui.theme.Spacing
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /*
@@ -136,7 +137,7 @@ fun VolumePanel(
     val enhance = clip.filters.firstOrNull { it.id == "concat.enhance-voice" && it.enabled }
     val loudness = clip.filters.firstOrNull { it.id == "concat.loudness" && it.enabled }
     var denoiseStrength by remember(clip.id, denoise?.params?.get("strength")) {
-        mutableFloatStateOf((denoise?.params?.get("strength") ?: 50.0).toFloat())
+        mutableFloatStateOf((denoise?.params?.get("strength") ?: 70.0).toFloat())
     }
     var enhanceAmount by remember(clip.id, enhance?.params?.get("amount")) {
         mutableFloatStateOf((enhance?.params?.get("amount") ?: 60.0).toFloat())
@@ -187,6 +188,22 @@ fun VolumePanel(
             )
         }
         if (denoise != null) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                for ((labelRes, level) in listOf(
+                    R.string.phonePanels_noiseLight to 35.0,
+                    R.string.phonePanels_noiseMedium to 70.0,
+                    R.string.phonePanels_noiseDeep to 100.0,
+                )) {
+                    ChoiceChip(
+                        stringResource(labelRes),
+                        selected = abs(denoiseStrength.toDouble() - level) <= 5.0,
+                        onClick = {
+                            denoiseStrength = level.toFloat()
+                            onAudioProcessor("concat.denoise", true, mapOf("strength" to level))
+                        },
+                    )
+                }
+            }
             ValueSlider(
                 "${stringResource(R.string.clipInspector_reduceNoise)} · ${stringResource(R.string.clipInspector_strength)}",
                 denoiseStrength,
@@ -280,30 +297,68 @@ private fun SwatchRow(colors: List<String>, selected: String, onPick: (String) -
 fun TextPanel(
     existing: Clip?,
     fonts: List<String>,
+    onLiveChange: (style: JSONObject) -> Unit,
     onSave: (style: JSONObject) -> Unit,
+    onApplyToAll: (style: JSONObject) -> Unit,
     onClose: () -> Unit,
     caption: Boolean = false,
 ) {
     val context = LocalContext.current
     val style = existing?.text
-    var tab by remember(existing?.id) { mutableIntStateOf(0) }
-    var content by remember(existing?.id) { mutableStateOf(style?.optString("content") ?: "") }
-    var fontFamily by remember(existing?.id) { mutableStateOf(style?.optString("fontFamily")?.ifBlank { null } ?: "Hanken Grotesk") }
-    var size by remember(existing?.id) { mutableFloatStateOf((style?.optDouble("fontSize", 0.08) ?: 0.08).toFloat()) }
-    var weight by remember(existing?.id) { mutableStateOf(style?.optDouble("fontWeight", 700.0) ?: 700.0) }
-    var italic by remember(existing?.id) { mutableStateOf(style?.optBoolean("italic", false) ?: false) }
-    var underline by remember(existing?.id) { mutableStateOf(style?.optBoolean("underline", false) ?: false) }
-    var strikethrough by remember(existing?.id) { mutableStateOf(style?.optBoolean("strikethrough", false) ?: false) }
-    var textCase by remember(existing?.id) { mutableStateOf(style?.optString("textCase")?.ifBlank { null } ?: "original") }
-    var align by remember(existing?.id) { mutableStateOf(style?.optString("align")?.ifBlank { null } ?: "center") }
-    var colour by remember(existing?.id) { mutableStateOf(style?.optString("color")?.ifBlank { null } ?: "#ffffff") }
-    var opacity by remember(existing?.id) { mutableFloatStateOf((style?.optDouble("opacity", 1.0) ?: 1.0).toFloat()) }
-    var shadow by remember(existing?.id) { mutableStateOf(style?.optBoolean("shadow", true) ?: true) }
-    var strokeWidth by remember(existing?.id) { mutableFloatStateOf((style?.optDouble("strokeWidth", 0.0) ?: 0.0).toFloat()) }
-    var strokeColor by remember(existing?.id) { mutableStateOf(style?.optString("strokeColor")?.ifBlank { null } ?: "#000000") }
-    var background by remember(existing?.id) { mutableStateOf(style?.optString("background") ?: "") }
-    var backgroundRadius by remember(existing?.id) { mutableFloatStateOf((style?.optDouble("backgroundRadius", 0.015) ?: 0.015).toFloat()) }
+    var syncedId by remember { mutableStateOf(existing?.id) }
+    var createdHere by remember { mutableStateOf(false) }
+    var tab by remember { mutableIntStateOf(0) }
+    var content by remember { mutableStateOf(style?.optString("content") ?: "") }
+    var fontFamily by remember { mutableStateOf(style?.optString("fontFamily")?.ifBlank { null } ?: "Hanken Grotesk") }
+    var size by remember { mutableFloatStateOf((style?.optDouble("fontSize", 0.08) ?: 0.08).toFloat()) }
+    var weight by remember { mutableStateOf(style?.optDouble("fontWeight", 700.0) ?: 700.0) }
+    var italic by remember { mutableStateOf(style?.optBoolean("italic", false) ?: false) }
+    var underline by remember { mutableStateOf(style?.optBoolean("underline", false) ?: false) }
+    var strikethrough by remember { mutableStateOf(style?.optBoolean("strikethrough", false) ?: false) }
+    var textCase by remember { mutableStateOf(style?.optString("textCase")?.ifBlank { null } ?: "original") }
+    var align by remember { mutableStateOf(style?.optString("align")?.ifBlank { null } ?: "center") }
+    var colour by remember { mutableStateOf(style?.optString("color")?.ifBlank { null } ?: "#ffffff") }
+    var opacity by remember { mutableFloatStateOf((style?.optDouble("opacity", 1.0) ?: 1.0).toFloat()) }
+    var shadow by remember { mutableStateOf(style?.optBoolean("shadow", true) ?: true) }
+    var strokeWidth by remember { mutableFloatStateOf((style?.optDouble("strokeWidth", 0.0) ?: 0.0).toFloat()) }
+    var strokeColor by remember { mutableStateOf(style?.optString("strokeColor")?.ifBlank { null } ?: "#000000") }
+    var background by remember { mutableStateOf(style?.optString("background") ?: "") }
+    var backgroundRadius by remember { mutableFloatStateOf((style?.optDouble("backgroundRadius", 0.015) ?: 0.015).toFloat()) }
     var fontSearch by remember { mutableStateOf("") }
+    var userEditedText by remember { mutableStateOf(false) }
+
+    // Keep active tab & in-progress edits when a newly added text clip gets its ID from live preview;
+    // reload fields cleanly when switching to a genuinely different clip.
+    LaunchedEffect(existing?.id) {
+        val nextId = existing?.id
+        if (nextId != syncedId) {
+            if (syncedId == null && nextId != null && createdHere) {
+                syncedId = nextId
+            } else {
+                syncedId = nextId
+                createdHere = false
+                userEditedText = false
+                val s = existing?.text
+                tab = 0
+                content = s?.optString("content") ?: ""
+                fontFamily = s?.optString("fontFamily")?.ifBlank { null } ?: "Hanken Grotesk"
+                size = (s?.optDouble("fontSize", 0.08) ?: 0.08).toFloat()
+                weight = s?.optDouble("fontWeight", 700.0) ?: 700.0
+                italic = s?.optBoolean("italic", false) ?: false
+                underline = s?.optBoolean("underline", false) ?: false
+                strikethrough = s?.optBoolean("strikethrough", false) ?: false
+                textCase = s?.optString("textCase")?.ifBlank { null } ?: "original"
+                align = s?.optString("align")?.ifBlank { null } ?: "center"
+                colour = s?.optString("color")?.ifBlank { null } ?: "#ffffff"
+                opacity = (s?.optDouble("opacity", 1.0) ?: 1.0).toFloat()
+                shadow = s?.optBoolean("shadow", true) ?: true
+                strokeWidth = (s?.optDouble("strokeWidth", 0.0) ?: 0.0).toFloat()
+                strokeColor = s?.optString("strokeColor")?.ifBlank { null } ?: "#000000"
+                background = s?.optString("background") ?: ""
+                backgroundRadius = (s?.optDouble("backgroundRadius", 0.015) ?: 0.015).toFloat()
+            }
+        }
+    }
 
     val allFonts = remember(fonts) {
         if (fonts.isNotEmpty()) fonts else FontCatalog.familyNames(context)
@@ -314,32 +369,53 @@ fun TextPanel(
     }
 
     val focus = remember { FocusRequester() }
-    LaunchedEffect(existing?.id) { if (existing == null && tab == 0) focus.requestFocus() }
+    LaunchedEffect(syncedId) { if (syncedId == null && tab == 0) focus.requestFocus() }
+
+    fun buildStyle(textOverride: String? = null): JSONObject {
+        val clean = (textOverride ?: content).trim().ifBlank { "Text" }
+        return Commands.textStyleFull(
+            base = style,
+            content = clean,
+            fontFamily = fontFamily,
+            fontSize = size.toDouble(),
+            fontWeight = weight,
+            italic = italic,
+            underline = underline,
+            strikethrough = strikethrough,
+            textCase = textCase,
+            align = align,
+            color = colour,
+            opacity = opacity.toDouble(),
+            shadow = shadow,
+            strokeWidth = strokeWidth.toDouble(),
+            strokeColor = strokeColor,
+            background = background,
+            backgroundRadius = backgroundRadius.toDouble(),
+        )
+    }
+
+    fun emitLive(ensureText: Boolean = true) {
+        if (ensureText && content.isBlank()) {
+            content = "Text"
+        }
+        if (content.isNotBlank()) {
+            createdHere = true
+            onLiveChange(buildStyle())
+        }
+    }
+
+    // Debounced live update while typing words so the preview stays synchronized.
+    LaunchedEffect(content) {
+        if (!userEditedText || content.isBlank()) return@LaunchedEffect
+        delay(160)
+        createdHere = true
+        onLiveChange(buildStyle())
+    }
 
     fun save() {
         val clean = content.trim()
         if (clean.isNotBlank()) {
-            onSave(
-                Commands.textStyleFull(
-                    base = style,
-                    content = clean,
-                    fontFamily = fontFamily,
-                    fontSize = size.toDouble(),
-                    fontWeight = weight,
-                    italic = italic,
-                    underline = underline,
-                    strikethrough = strikethrough,
-                    textCase = textCase,
-                    align = align,
-                    color = colour,
-                    opacity = opacity.toDouble(),
-                    shadow = shadow,
-                    strokeWidth = strokeWidth.toDouble(),
-                    strokeColor = strokeColor,
-                    background = background,
-                    backgroundRadius = backgroundRadius.toDouble(),
-                ),
-            )
+            onSave(buildStyle(clean))
         }
         onClose()
     }
@@ -351,12 +427,21 @@ fun TextPanel(
     ) {
         if (caption) PanelLabel(stringResource(R.string.phonePanels_captionNote))
 
-        // Tab strip: Text | Templates | Fonts (110+) | Style
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        // Tab strip: Text | Templates | Fonts (110+) | Style + Apply-to-all action
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             ChoiceChip(stringResource(R.string.common_text), selected = tab == 0, onClick = { tab = 0 })
             ChoiceChip(stringResource(R.string.mediaPane_templates), selected = tab == 1, onClick = { tab = 1 })
             ChoiceChip("${stringResource(R.string.lib_fonts)} (${allFonts.size})", selected = tab == 2, onClick = { tab = 2 })
             ChoiceChip(stringResource(R.string.textPanel_style), selected = tab == 3, onClick = { tab = 3 })
+            GhostButton(
+                stringResource(R.string.textPanel_applyToAll),
+                onClick = { onApplyToAll(buildStyle()) },
+                height = 32.dp,
+            )
         }
 
         // Live styled preview strip when browsing templates/fonts/style
@@ -442,7 +527,10 @@ fun TextPanel(
             0 -> {
                 BasicTextField(
                     value = content,
-                    onValueChange = { content = it },
+                    onValueChange = {
+                        content = it
+                        userEditedText = true
+                    },
                     textStyle = ConcatType.title.copy(
                         color = ConcatColors.fg,
                         fontFamily = FontCatalog.fontFamily(context, fontFamily),
@@ -464,17 +552,17 @@ fun TextPanel(
                     },
                 )
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    ChoiceChip(stringResource(R.string.textPanel_regular), selected = weight < 600, onClick = { weight = 400.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_bold), selected = weight >= 600 && weight < 800, onClick = { weight = 700.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_black), selected = weight >= 800, onClick = { weight = 900.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_italic), selected = italic, onClick = { italic = !italic })
+                    ChoiceChip(stringResource(R.string.textPanel_regular), selected = weight < 600, onClick = { weight = 400.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_bold), selected = weight >= 600 && weight < 800, onClick = { weight = 700.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_black), selected = weight >= 800, onClick = { weight = 900.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_italic), selected = italic, onClick = { italic = !italic; emitLive() })
                 }
-                ValueSlider(stringResource(R.string.common_size), size, 0.03f..0.22f, { "${(it * 100).toInt()}" }, onChange = { size = it })
-                SwatchRow(TEXT_COLOURS, colour) { colour = it }
+                ValueSlider(stringResource(R.string.common_size), size, 0.03f..0.22f, { "${(it * 100).toInt()}" }, onChange = { size = it; emitLive() })
+                SwatchRow(TEXT_COLOURS, colour) { colour = it; emitLive() }
             }
 
             1 -> {
-                // 24 CapCut-style Text Templates
+                // 24 CapCut-style Text Templates — applied immediately on tap!
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(TEXT_TEMPLATES, key = { it.id }) { tpl ->
                         val active = fontFamily.equals(tpl.fontFamily, ignoreCase = true) &&
@@ -502,6 +590,7 @@ fun TextPanel(
                                     background = tpl.background
                                     backgroundRadius = tpl.backgroundRadius.toFloat()
                                     if (content.isBlank()) content = tpl.sample
+                                    emitLive(ensureText = true)
                                 }
                                 .padding(8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -544,7 +633,7 @@ fun TextPanel(
             }
 
             2 -> {
-                // 110+ Bundled Fonts with live search and genuine typeface rendering
+                // 110+ Bundled Fonts with live search — tapping any font applies it immediately to the video preview!
                 BasicTextField(
                     value = fontSearch,
                     onValueChange = { fontSearch = it },
@@ -584,7 +673,10 @@ fun TextPanel(
                                     .clip(RoundedCornerShape(Radii.sm))
                                     .background(if (picked) ConcatColors.accentSoft else ConcatColors.raised)
                                     .border(1.dp, if (picked) ConcatColors.accent else Color.Transparent, RoundedCornerShape(Radii.sm))
-                                    .clickable { fontFamily = family }
+                                    .clickable {
+                                        fontFamily = family
+                                        emitLive(ensureText = true)
+                                    }
                                     .padding(horizontal = Spacing.md, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -607,46 +699,46 @@ fun TextPanel(
             }
 
             3 -> {
-                // Full Style controls: Weight, Format, Case, Align, Size, Opacity, Color, Shadow, Stroke, Background Plate
+                // Full Style controls — all changes update live on the preview canvas!
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    ChoiceChip(stringResource(R.string.textPanel_regular), selected = weight < 450, onClick = { weight = 400.0 })
-                    ChoiceChip(stringResource(R.string.common_medium), selected = weight >= 450 && weight < 550, onClick = { weight = 500.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_semibold), selected = weight >= 550 && weight < 650, onClick = { weight = 600.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_bold), selected = weight >= 650 && weight < 850, onClick = { weight = 700.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_black), selected = weight >= 850, onClick = { weight = 900.0 })
+                    ChoiceChip(stringResource(R.string.textPanel_regular), selected = weight < 450, onClick = { weight = 400.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.common_medium), selected = weight >= 450 && weight < 550, onClick = { weight = 500.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_semibold), selected = weight >= 550 && weight < 650, onClick = { weight = 600.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_bold), selected = weight >= 650 && weight < 850, onClick = { weight = 700.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_black), selected = weight >= 850, onClick = { weight = 900.0; emitLive() })
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    ChoiceChip("B", selected = weight >= 650, onClick = { weight = if (weight >= 650) 400.0 else 700.0 })
-                    ChoiceChip(stringResource(R.string.textPanel_italic), selected = italic, onClick = { italic = !italic })
-                    ChoiceChip(stringResource(R.string.textPanel_underline), selected = underline, onClick = { underline = !underline })
-                    ChoiceChip(stringResource(R.string.textPanel_strikethrough), selected = strikethrough, onClick = { strikethrough = !strikethrough })
+                    ChoiceChip("B", selected = weight >= 650, onClick = { weight = if (weight >= 650) 400.0 else 700.0; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_italic), selected = italic, onClick = { italic = !italic; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_underline), selected = underline, onClick = { underline = !underline; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_strikethrough), selected = strikethrough, onClick = { strikethrough = !strikethrough; emitLive() })
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    ChoiceChip(stringResource(R.string.textPanel_originalCase), selected = textCase == "original", onClick = { textCase = "original" })
-                    ChoiceChip("AA", selected = textCase == "upper", onClick = { textCase = "upper" })
-                    ChoiceChip("aa", selected = textCase == "lower", onClick = { textCase = "lower" })
-                    ChoiceChip("Aa", selected = textCase == "sentence", onClick = { textCase = "sentence" })
-                    ChoiceChip(stringResource(R.string.common_left), selected = align == "left", onClick = { align = "left" })
-                    ChoiceChip(stringResource(R.string.textPanel_center), selected = align == "center", onClick = { align = "center" })
-                    ChoiceChip(stringResource(R.string.common_right), selected = align == "right", onClick = { align = "right" })
+                    ChoiceChip(stringResource(R.string.textPanel_originalCase), selected = textCase == "original", onClick = { textCase = "original"; emitLive() })
+                    ChoiceChip("AA", selected = textCase == "upper", onClick = { textCase = "upper"; emitLive() })
+                    ChoiceChip("aa", selected = textCase == "lower", onClick = { textCase = "lower"; emitLive() })
+                    ChoiceChip("Aa", selected = textCase == "sentence", onClick = { textCase = "sentence"; emitLive() })
+                    ChoiceChip(stringResource(R.string.common_left), selected = align == "left", onClick = { align = "left"; emitLive() })
+                    ChoiceChip(stringResource(R.string.textPanel_center), selected = align == "center", onClick = { align = "center"; emitLive() })
+                    ChoiceChip(stringResource(R.string.common_right), selected = align == "right", onClick = { align = "right"; emitLive() })
                 }
-                ValueSlider(stringResource(R.string.common_size), size, 0.03f..0.22f, { "${(it * 100).toInt()}" }, onChange = { size = it })
-                ValueSlider(stringResource(R.string.common_opacity), opacity, 0.05f..1f, { "${(it * 100).toInt()}%" }, onChange = { opacity = it })
+                ValueSlider(stringResource(R.string.common_size), size, 0.03f..0.22f, { "${(it * 100).toInt()}" }, onChange = { size = it; emitLive() })
+                ValueSlider(stringResource(R.string.common_opacity), opacity, 0.05f..1f, { "${(it * 100).toInt()}%" }, onChange = { opacity = it; emitLive() })
                 PanelLabel(stringResource(R.string.common_color))
-                SwatchRow(TEXT_COLOURS, colour) { colour = it }
+                SwatchRow(TEXT_COLOURS, colour) { colour = it; emitLive() }
 
                 // Shadow, Stroke, Background toggles
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    ChoiceChip(stringResource(R.string.textPanel_dropShadow), selected = shadow, onClick = { shadow = !shadow })
+                    ChoiceChip(stringResource(R.string.textPanel_dropShadow), selected = shadow, onClick = { shadow = !shadow; emitLive() })
                     ChoiceChip(
                         stringResource(R.string.textPanel_stroke),
                         selected = strokeWidth > 0.0005f,
-                        onClick = { strokeWidth = if (strokeWidth > 0.0005f) 0f else 0.012f },
+                        onClick = { strokeWidth = if (strokeWidth > 0.0005f) 0f else 0.012f; emitLive() },
                     )
                     ChoiceChip(
                         stringResource(R.string.textPanel_background),
                         selected = background.isNotBlank(),
-                        onClick = { background = if (background.isNotBlank()) "" else "#0e1015cc" },
+                        onClick = { background = if (background.isNotBlank()) "" else "#0e1015cc"; emitLive() },
                     )
                 }
 
@@ -656,21 +748,21 @@ fun TextPanel(
                         strokeWidth,
                         0.002f..0.03f,
                         { "${(it * 1000).toInt()}" },
-                        onChange = { strokeWidth = it },
+                        onChange = { strokeWidth = it; emitLive() },
                     )
                     PanelLabel(stringResource(R.string.textPanel_strokeColor))
-                    SwatchRow(TEXT_COLOURS, strokeColor) { strokeColor = it }
+                    SwatchRow(TEXT_COLOURS, strokeColor) { strokeColor = it; emitLive() }
                 }
 
                 if (background.isNotBlank()) {
                     PanelLabel(stringResource(R.string.textPanel_backgroundColor))
-                    SwatchRow(PLATE_COLOURS, background) { background = it }
+                    SwatchRow(PLATE_COLOURS, background) { background = it; emitLive() }
                     ValueSlider(
                         stringResource(R.string.textPanel_cornerRadius),
                         backgroundRadius,
                         0f..0.05f,
                         { "${(it * 1000).toInt()}" },
-                        onChange = { backgroundRadius = it },
+                        onChange = { backgroundRadius = it; emitLive() },
                     )
                 }
             }
@@ -698,6 +790,12 @@ fun PackagePanel(
     val kinds = shelf.kinds(clip)
     LaunchedEffect(Unit) { catalogue.load() }
     val offered = state.packages.filter { it.kind in kinds }
+    val shelfIds = remember(offered) { offered.map { it.id }.toSet() }
+    val isOverlayClip = clip?.kind == ClipKind.Layer || clip?.kind == ClipKind.SoundLayer
+    var overlayMode by remember(shelf) { mutableStateOf(false) }
+    var forceNewOverlay by remember(shelf, clip?.id) { mutableStateOf(false) }
+    val effectiveOverlay = isOverlayClip || overlayMode || forceNewOverlay
+
     // The chain's links this shelf owns, as (field, index, link).
     val links = clip?.let { c ->
         buildList {
@@ -709,6 +807,13 @@ fun PackagePanel(
         }
     }.orEmpty()
     val applied = links.map { it.third.id }.toSet()
+    var focusedKey by remember(clip?.id, shelf) { mutableStateOf<String?>(null) }
+
+    val activeLink = links.firstOrNull { "${it.first}:${it.second}:${it.third.id}" == focusedKey }
+        ?: links.maxByOrNull { if (it.first == "videoEffects") 1000 + it.second else it.second }
+    val videoLinks = links.filter { it.first == "videoEffects" }
+    val canApplyAll = shelf != Shelf.Transitions && links.isNotEmpty()
+    val canPromoteOverlay = shelf != Shelf.Transitions && clip != null && !isOverlayClip && videoLinks.isNotEmpty()
 
     ToolPanel(
         stringResource(shelf.title),
@@ -717,10 +822,112 @@ fun PackagePanel(
         actions = { GhostButton(stringResource(R.string.common_all), onMore, icon = ConcatIcons.Search, height = 32.dp, modifier = Modifier.padding(end = Spacing.sm)) },
         padding = PaddingValues(vertical = Spacing.xs),
     ) {
+        if (shelf != Shelf.Transitions) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isOverlayClip) {
+                    ChoiceChip(
+                        stringResource(R.string.phoneCatalogue_targetClip),
+                        selected = !overlayMode && !forceNewOverlay,
+                        onClick = {
+                            overlayMode = false
+                            forceNewOverlay = false
+                        },
+                    )
+                    ChoiceChip(
+                        stringResource(R.string.phoneCatalogue_targetOverlay),
+                        selected = overlayMode || forceNewOverlay,
+                        onClick = { overlayMode = true },
+                    )
+                } else {
+                    ChoiceChip(
+                        stringResource(R.string.phoneCatalogue_targetOverlay),
+                        selected = !forceNewOverlay,
+                        onClick = { forceNewOverlay = false },
+                    )
+                    ChoiceChip(
+                        stringResource(R.string.phoneCatalogue_newOverlay),
+                        selected = forceNewOverlay,
+                        onClick = { forceNewOverlay = !forceNewOverlay },
+                    )
+                }
+                if (canApplyAll) {
+                    val primaryField = if (videoLinks.isNotEmpty()) "videoEffects" else "filters"
+                    val shareLinks = links.filter { it.first == primaryField }.map { it.third }
+                    GhostButton(
+                        stringResource(R.string.phoneCatalogue_applyAllClips),
+                        onClick = { editor.applyShelfToAllClips(shelfIds, shareLinks, primaryField) },
+                        height = 32.dp,
+                    )
+                }
+                if (canPromoteOverlay && clip != null) {
+                    val clipId = clip.id
+                    val overlayName = videoLinks.joinToString(" + ") { (_, _, l) -> catalogue.find(l.id)?.name ?: l.id }
+                    GhostButton(
+                        stringResource(R.string.phoneCatalogue_toOverlay),
+                        onClick = {
+                            editor.promoteLinksToOverlay(
+                                sourceClipId = clipId,
+                                links = videoLinks.map { it.third },
+                                sourceIndices = videoLinks.map { it.first to it.second },
+                                name = overlayName,
+                            )
+                            overlayMode = true
+                        },
+                        height = 32.dp,
+                    )
+                }
+            }
+        }
+
+        // Combined / stacked active filters & effects bar: tap to tune individual strength, tap X to remove one.
+        if (shelf != Shelf.Transitions && clip != null && links.isNotEmpty()) {
+            val clipId = clip.id
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((field, idx, link) in links) {
+                    val key = "$field:$idx:${link.id}"
+                    val selected = activeLink != null && activeLink.first == field && activeLink.second == idx
+                    val label = catalogue.find(link.id)?.name ?: link.id
+                    Row(
+                        Modifier.height(28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) ConcatColors.accentSoft else ConcatColors.raised)
+                            .border(1.dp, if (selected) ConcatColors.accent else ConcatColors.line, RoundedCornerShape(14.dp))
+                            .clickable { focusedKey = key }
+                            .padding(start = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            label,
+                            style = ConcatType.caption,
+                            color = if (selected) ConcatColors.accent else ConcatColors.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ConcatIcon(
+                            ConcatIcons.Close,
+                            tint = if (selected) ConcatColors.accent else ConcatColors.fgMuted,
+                            size = 13.dp,
+                            modifier = Modifier.clickable { editor.removeLink(clipId, field, idx) },
+                        )
+                    }
+                }
+            }
+        }
+
         when {
             !state.loaded -> PanelLabel(stringResource(R.string.phoneCommon_loading), Modifier.padding(horizontal = Spacing.lg))
             state.error != null -> PanelLabel(state.error ?: "", Modifier.padding(horizontal = Spacing.lg))
-            clip == null && shelf != Shelf.Transitions -> PanelLabel(stringResource(R.string.phoneCatalogue_selectToApply), Modifier.padding(horizontal = Spacing.lg))
+            clip == null && shelf != Shelf.Transitions && !effectiveOverlay ->
+                PanelLabel(stringResource(R.string.phoneCatalogue_selectOrOverlay), Modifier.padding(horizontal = Spacing.lg))
         }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -739,18 +946,32 @@ fun PackagePanel(
                 }
             }
             items(offered, key = { it.id }) { pkg ->
+                val existingEntry = links.firstOrNull { it.third.id == pkg.id }
                 PackageTileSmall(
                     name = pkg.name,
                     tint = tileColour(pkg),
                     selected = pkg.id in applied,
-                    enabled = clip != null || shelf == Shelf.Transitions,
-                ) { editor.applyPackage(pkg.kind, pkg.id, pkg.name) }
+                    enabled = clip != null || shelf == Shelf.Transitions || effectiveOverlay,
+                ) {
+                    when {
+                        forceNewOverlay -> {
+                            forceNewOverlay = false
+                            editor.addFilterOverlay(pkg.kind, pkg.id, pkg.name, fullTimeline = false)
+                        }
+                        existingEntry != null && shelf != Shelf.Transitions -> {
+                            focusedKey = "${existingEntry.first}:${existingEntry.second}:${existingEntry.third.id}"
+                        }
+                        else -> {
+                            focusedKey = null
+                            editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = effectiveOverlay)
+                        }
+                    }
+                }
             }
         }
-        // The newest link's strength, live as the finger moves.
+        // The focused (or newest) link's strength, live as the finger moves.
         // Format-2 filters receive an implicit 0..100% intensity knob from the engine.
-        val newest = links.maxByOrNull { if (it.first == "videoEffects") 1000 + it.second else it.second }
-        val pkg = newest?.let { catalogue.find(it.third.id) }
+        val pkg = activeLink?.let { catalogue.find(it.third.id) }
         val intensityLabel = stringResource(R.string.studio_intensity)
         val knob = pkg?.params?.firstOrNull { it.key == pkg.intensity }
             ?: pkg?.params?.firstOrNull { it.type == "float" || it.type == "int" }
@@ -758,8 +979,8 @@ fun PackagePanel(
                 ParamInfo("intensity", intensityLabel, "float", 0.0, 100.0, 100.0, 1.0, "%", emptyList(), emptyList())
             }
         // A transition's knobs are the clip itself, changed by picking another.
-        if (clip != null && clip.kind != ClipKind.Transition && newest != null && pkg != null && knob != null) {
-            LinkStrength(clip, newest.first, newest.second, newest.third, pkg, knob, editor)
+        if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
+            LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor)
         }
     }
 }
@@ -909,6 +1130,100 @@ fun BackgroundPanel(onPick: (JSONObject) -> Unit, onClose: () -> Unit) {
                     Modifier.size(40.dp).clip(RoundedCornerShape(Radii.sm)).background(colourOf(hex))
                         .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.sm))
                         .clickable { onPick(JSONObject().put("kind", "color").put("color", hex)) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * CapCut-style Keyframe panel: add/remove keyframe at playhead, jump between
+ * keyframes (< / >), choose easing curves (Linear, Ease In, Ease Out, Smooth),
+ * and clear all keyframes on the clip.
+ */
+@Composable
+fun KeyframePanel(
+    clip: Clip,
+    position: Double,
+    fps: Double,
+    onToggle: (List<Double>) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onEase: (List<Double>) -> Unit,
+    onClearAll: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val dur = clip.duration.coerceAtLeast(1e-6)
+    val at = ((position - clip.start) / dur).coerceIn(0.0, 1.0)
+    val tol = 0.5 / (fps.coerceAtLeast(1.0) * dur)
+    val keyedNow = clip.keyedAt(at, tol)
+    val times = clip.allKeyTimes()
+    val hasPrev = times.any { it < at - tol }
+    val hasNext = times.any { it > at + tol }
+    val activeEase = clip.easeAt(at, tol)
+
+    val presets = listOf(
+        R.string.phoneKeyframe_linear to EditorViewModel.EASE_LINEAR,
+        R.string.phoneKeyframe_easeIn to EditorViewModel.EASE_IN,
+        R.string.phoneKeyframe_easeOut to EditorViewModel.EASE_OUT,
+        R.string.phoneKeyframe_smooth to EditorViewModel.EASE_SMOOTH,
+    )
+    var chosenEase by remember(clip.id, activeEase) { mutableStateOf(activeEase) }
+
+    fun sameEase(a: List<Double>, b: List<Double>): Boolean =
+        a.size == 4 && b.size == 4 && (0 until 4).all { abs(a[it] - b[it]) < 0.02 }
+
+    ToolPanel(stringResource(R.string.phoneEditor_keyframe), onClose = onClose, onConfirm = onClose) {
+        PanelLabel(
+            if (times.isEmpty()) stringResource(R.string.phoneKeyframe_hint)
+            else stringResource(R.string.phoneKeyframe_count, times.size),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChoiceChip(
+                stringResource(if (keyedNow) R.string.phoneKeyframe_removeHere else R.string.phoneKeyframe_addHere),
+                selected = keyedNow,
+                onClick = { onToggle(chosenEase) },
+            )
+            GhostButton(
+                stringResource(R.string.phoneKeyframe_prev),
+                onClick = onPrev,
+                enabled = hasPrev,
+                icon = ConcatIcons.ChevronLeft,
+                height = 32.dp,
+            )
+            GhostButton(
+                stringResource(R.string.phoneKeyframe_next),
+                onClick = onNext,
+                enabled = hasNext,
+                icon = ConcatIcons.ChevronRight,
+                height = 32.dp,
+            )
+            if (times.isNotEmpty()) {
+                GhostButton(
+                    stringResource(R.string.phoneKeyframe_clearAll),
+                    onClick = onClearAll,
+                    icon = ConcatIcons.Trash,
+                    height = 32.dp,
+                )
+            }
+        }
+        PanelLabel(stringResource(R.string.phoneKeyframe_curve))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            for ((labelRes, curve) in presets) {
+                ChoiceChip(
+                    stringResource(labelRes),
+                    selected = sameEase(chosenEase, curve),
+                    onClick = {
+                        chosenEase = curve
+                        if (keyedNow) onEase(curve)
+                    },
                 )
             }
         }

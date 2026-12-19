@@ -134,9 +134,11 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
     var tab by remember { mutableStateOf(if (adjustFirst) 1 else 0) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
+    var asOverlay by remember(shelf) { mutableStateOf(clip?.kind == ClipKind.Layer || clip?.kind == ClipKind.SoundLayer) }
     LaunchedEffect(Unit) { catalogue.load() }
 
     val offered = state.packages.filter { it.kind in kinds }
+    val shelfIds = remember(offered) { offered.map { it.id }.toSet() }
     val shown = offered.filter { pkg ->
         (category == null || pkg.category == category) &&
             (query.isBlank() || listOf(pkg.name, pkg.category, pkg.description).any { it.contains(query.trim(), ignoreCase = true) })
@@ -151,6 +153,20 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(stringResource(R.string.common_adjust)) }, enabled = clip != null)
             }
             if (tab == 0) {
+                if (shelf != Shelf.Transitions) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !asOverlay,
+                            onClick = { asOverlay = false },
+                            label = { Text(stringResource(R.string.phoneCatalogue_targetClip)) },
+                        )
+                        FilterChip(
+                            selected = asOverlay,
+                            onClick = { asOverlay = true },
+                            label = { Text(stringResource(R.string.phoneCatalogue_targetOverlay)) },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -165,7 +181,7 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
                     state.error != null -> SectionLabel(state.error ?: "")
                     shown.isEmpty() -> SectionLabel(stringResource(R.string.phoneCatalogue_nothingMatches))
                 }
-                if (shelf != Shelf.Transitions && clip == null) SectionLabel(stringResource(R.string.phoneCatalogue_selectToApply))
+                if (shelf != Shelf.Transitions && clip == null && !asOverlay) SectionLabel(stringResource(R.string.phoneCatalogue_selectOrOverlay))
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(92.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
@@ -177,15 +193,15 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
                             Text(group, color = Palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
                         }
                         items(packages, key = { it.id }) { pkg ->
-                            PackageTile(pkg, enabled = clip != null || shelf == Shelf.Transitions) {
-                                editor.applyPackage(pkg.kind, pkg.id, pkg.name)
+                            PackageTile(pkg, enabled = clip != null || shelf == Shelf.Transitions || asOverlay) {
+                                editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = asOverlay)
                                 if (pkg.params.any { it.sliderable } || pkg.kind == "filter") tab = 1
                             }
                         }
                     }
                 }
             } else {
-                AdjustChain(clip, kinds, catalogue, editor)
+                AdjustChain(clip, kinds, shelfIds, shelf != Shelf.Transitions, catalogue, editor)
             }
             Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
         }
@@ -213,7 +229,14 @@ private fun PackageTile(pkg: PackageInfo, enabled: Boolean, onClick: () -> Unit)
 
 /** The selected clip's links of [kinds], newest first, each with its knobs. */
 @Composable
-private fun AdjustChain(clip: Clip?, kinds: List<String>, catalogue: CatalogueViewModel, editor: EditorViewModel) {
+private fun AdjustChain(
+    clip: Clip?,
+    kinds: List<String>,
+    shelfIds: Set<String>,
+    canApplyAll: Boolean,
+    catalogue: CatalogueViewModel,
+    editor: EditorViewModel,
+) {
     if (clip == null) {
         SectionLabel(stringResource(R.string.phoneCatalogue_selectToAdjust))
         return
@@ -234,6 +257,16 @@ private fun AdjustChain(clip: Clip?, kinds: List<String>, catalogue: CatalogueVi
     if (links.isEmpty()) {
         SectionLabel(stringResource(R.string.phoneCatalogue_nothingApplied))
         return
+    }
+    if (canApplyAll) {
+        val videoLinks = links.filter { it.first == "videoEffects" }.reversed()
+        val primaryField = if (videoLinks.isNotEmpty()) "videoEffects" else "filters"
+        val shareLinks = links.filter { it.first == primaryField }.reversed().map { it.third }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { editor.applyShelfToAllClips(shelfIds, shareLinks, primaryField) }) {
+                Text(stringResource(R.string.phoneCatalogue_applyAllClips), color = Palette.accent)
+            }
+        }
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(links, key = { "${clip.id}/${it.first}/${it.second}/${it.third.id}" }) { (field, index, link) ->

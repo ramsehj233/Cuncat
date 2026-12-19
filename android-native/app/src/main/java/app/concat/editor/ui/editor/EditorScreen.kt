@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,10 +93,12 @@ import app.concat.editor.api.ClipKind
 import app.concat.editor.api.ProjectView
 import app.concat.editor.concat
 import app.concat.editor.ui.components.AccentButton
+import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.components.IconAction
 import app.concat.editor.ui.components.ToolButton
 import app.concat.editor.ui.icons.ConcatIcons
+import app.concat.editor.ui.settings.AutoSavePrefs
 import app.concat.editor.ui.shortTimecode
 import app.concat.editor.ui.theme.ConcatColors
 import app.concat.editor.ui.theme.ConcatType
@@ -110,10 +113,10 @@ import org.json.JSONObject
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.TextEdit, Panel.Effects, Panel.Filters)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.TextEdit)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -167,6 +170,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     var catalogueAdjust by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var saveDialog by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var inlineEdit by remember { mutableStateOf<String?>(null) }
 
@@ -236,10 +240,13 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     val selected = view?.clip(ui.selected)
     val mainTrackId = view?.let { v -> v.tracks.getOrNull(mainTrackIndex(v))?.id }
 
-    // A clip's panels go when the clip does.
+    // A clip's panels go when the clip does. When live font/style preview creates a brand-new
+    // text clip from Panel.TextNew, seamlessly promote the panel to Panel.TextEdit without closing it.
     LaunchedEffect(selected?.id) {
         if (selected == null && panel in CLIP_PANELS) panel = null
-        if (selected != null && panel == Panel.TextNew) panel = null
+        if (selected != null && panel == Panel.TextNew) {
+            panel = if (selected.kind == ClipKind.Text) Panel.TextEdit else null
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(ConcatColors.page).safeDrawingPadding()) {
@@ -251,8 +258,13 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 name = view?.name ?: "",
                 resolution = view?.let { resolutionLabel(it) } ?: "",
                 canExport = view != null && view.clips.isNotEmpty(),
+                saveState = ui.saveState,
+                lastSavedAt = ui.lastSavedAt,
+                autoSaveEnabled = ui.autoSaveEnabled,
                 onClose = { model.close(onClosed) },
                 onRename = { renaming = true },
+                onSave = model::saveProgress,
+                onSaveOptions = { saveDialog = true },
                 onExport = { exporting = true },
             )
 
@@ -313,7 +325,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 canUndo = view?.canUndo == true,
                 canRedo = view?.canRedo == true,
                 canSaveFrame = view?.clips?.isNotEmpty() == true,
-                keyframe = selected?.takeIf { it.placeable }?.let { clip ->
+                keyframe = selected?.takeIf { it.keyframeable }?.let { clip ->
                     val at = ((ui.position - clip.start) / clip.duration.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
                     clip.keyedAt(at, 0.5 / ((view?.fps ?: 30.0) * clip.duration.coerceAtLeast(1e-6)))
                 },
@@ -322,7 +334,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 onUndo = model::undo,
                 onRedo = model::redo,
                 onSaveFrame = model::saveHdFrame,
-                onKeyframe = model::toggleKeyframe,
+                onKeyframe = { model.toggleKeyframe() },
                 onFullscreen = { fullscreen = !fullscreen },
             )
 
@@ -370,15 +382,33 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 Panel.Stabilize -> selected?.let { StabilizePanel(it, ui.stabilizing, model::setStabilize, model::cancelStabilize, close) }
                                 Panel.Cutout -> selected?.let { CutoutPanel(it, ui.cuttingOut, model::setCutout, model::cancelCutout, model::setChromaKey, close) }
                                 Panel.Animation -> selected?.let { AnimationPanel(it, { patch -> model.setLook(R.string.phoneClipLook_animation, patch) }, close) }
-                                Panel.TextNew -> TextPanel(null, ui.fonts, { style -> model.saveTextFull(null, style) }, close)
-                                Panel.TextEdit -> selected?.let { clip ->
-                                    TextPanel(
-                                        clip,
-                                        ui.fonts,
-                                        { style -> model.saveTextFull(clip.id, style) },
-                                        close,
-                                        caption = view?.tracks?.firstOrNull { it.id == clip.trackId }?.captions != null,
+                                Panel.Keyframe -> selected?.takeIf { it.keyframeable }?.let { clip ->
+                                    KeyframePanel(
+                                        clip = clip,
+                                        position = ui.position,
+                                        fps = view?.fps ?: 30.0,
+                                        onToggle = model::toggleKeyframe,
+                                        onPrev = model::jumpToPrevKeyframe,
+                                        onNext = model::jumpToNextKeyframe,
+                                        onEase = model::setKeyframeEase,
+                                        onClearAll = model::clearAllKeyframes,
+                                        onClose = close,
                                     )
+                                }
+                                Panel.TextNew, Panel.TextEdit -> {
+                                    val clip = if (shownPanel == Panel.TextEdit) selected else null
+                                    if (shownPanel == Panel.TextNew || clip != null) {
+                                        val isCaption = clip?.let { c -> view?.tracks?.firstOrNull { it.id == c.trackId }?.captions != null } == true
+                                        TextPanel(
+                                            existing = clip,
+                                            fonts = ui.fonts,
+                                            onLiveChange = { style -> model.liveUpdateText(clip?.id, style) },
+                                            onSave = { style -> model.saveTextFull(clip?.id, style) },
+                                            onApplyToAll = model::applyStyleToAllText,
+                                            onClose = close,
+                                            caption = isCaption,
+                                        )
+                                    }
                                 }
                                 Panel.Effects -> PackagePanel(Shelf.Effects, catalogue, model, onMore = {
                                     catalogueAdjust = false
@@ -475,6 +505,20 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
             renaming = false
         }
     }
+    if (saveDialog) {
+        SaveProgressDialog(
+            saveState = ui.saveState,
+            lastSavedAt = ui.lastSavedAt,
+            autoSaveEnabled = ui.autoSaveEnabled,
+            intervalSec = ui.autoSaveIntervalSec,
+            onSaveNow = {
+                model.saveProgress()
+                saveDialog = false
+            },
+            onUpdateAutoSave = model::setAutoSave,
+            onDismiss = { saveDialog = false },
+        )
+    }
 }
 
 /** Where a tool's panel slides up from the toolbar, and back down. */
@@ -501,22 +545,80 @@ private fun TopBar(
     name: String,
     resolution: String,
     canExport: Boolean,
+    saveState: SaveState,
+    lastSavedAt: Long?,
+    autoSaveEnabled: Boolean,
     onClose: () -> Unit,
     onRename: () -> Unit,
+    onSave: () -> Unit,
+    onSaveOptions: () -> Unit,
     onExport: () -> Unit,
 ) {
+    val savedTime = remember(lastSavedAt) {
+        lastSavedAt?.let { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it)) }
+    }
+    val statusText = when (saveState) {
+        SaveState.Saving -> stringResource(R.string.phoneSave_saving)
+        SaveState.Unsaved -> stringResource(R.string.phoneSave_unsaved)
+        SaveState.Error -> stringResource(R.string.phoneSave_failed)
+        SaveState.Saved -> when {
+            savedTime != null && autoSaveEnabled -> stringResource(R.string.phoneSave_autoSavedAt, savedTime)
+            savedTime != null -> stringResource(R.string.phoneSave_savedAt, savedTime)
+            autoSaveEnabled -> stringResource(R.string.phoneSave_autoOn)
+            else -> stringResource(R.string.common_saved)
+        }
+    }
+    val statusColor = when (saveState) {
+        SaveState.Unsaved -> ConcatColors.accent
+        SaveState.Error -> ConcatColors.danger
+        else -> ConcatColors.fgDim
+    }
     Row(
         Modifier.fillMaxWidth().height(Dimens.topBar).padding(horizontal = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction(ConcatIcons.Close, stringResource(R.string.phoneEditor_saveAndClose), onClose)
-        Box(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = stringResource(R.string.phoneCommon_rename), onClick = onRename), contentAlignment = Alignment.Center) {
-            Text(name, style = ConcatType.heading, color = ConcatColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = Spacing.sm))
+        Column(
+            Modifier.weight(1f).fillMaxHeight().padding(horizontal = Spacing.xs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                name,
+                style = ConcatType.heading,
+                color = ConcatColors.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClickLabel = stringResource(R.string.phoneCommon_rename), onClick = onRename),
+            )
+            Row(
+                Modifier.clip(RoundedCornerShape(Radii.sm))
+                    .clickable(onClickLabel = stringResource(R.string.phoneSave_title), onClick = onSaveOptions)
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(statusColor))
+                Text(statusText, style = ConcatType.caption.copy(fontSize = 10.sp), color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
+        IconAction(
+            ConcatIcons.Save,
+            stringResource(R.string.phoneSave_saveNow),
+            onSave,
+            enabled = saveState != SaveState.Saving,
+            tint = when (saveState) {
+                SaveState.Unsaved -> ConcatColors.accent
+                SaveState.Error -> ConcatColors.danger
+                else -> ConcatColors.fg
+            },
+            size = 18.dp,
+            box = 34.dp,
+        )
         if (resolution.isNotEmpty()) {
             Box(
                 Modifier.height(28.dp).clip(RoundedCornerShape(Radii.sm)).border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.sm))
-                    .clickable(onClickLabel = stringResource(R.string.phoneEditor_exportSettings), onClick = onExport).padding(horizontal = 8.dp),
+                    .clickable(onClickLabel = stringResource(R.string.phoneEditor_exportSettings), onClick = onExport).padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -525,7 +627,7 @@ private fun TopBar(
                 }
             }
         }
-        Spacer(Modifier.width(Spacing.sm))
+        Spacer(Modifier.width(Spacing.xs))
         AccentButton(stringResource(R.string.common_export), onExport, enabled = canExport, height = 32.dp, modifier = Modifier.padding(end = Spacing.xs))
     }
 }
@@ -644,12 +746,20 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                 Tool(ConcatIcons.Sticker, stringResource(R.string.mediaPane_stickers), active = panel == Panel.Stickers, onClick = open(Panel.Stickers)),
                 Tool(ConcatIcons.Image, stringResource(R.string.phoneEditor_overlay), onClick = a.addOverlay),
                 Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects) {
-                    a.selectMain()
-                    if (a.view?.clips?.isNotEmpty() == true) a.openPanel(Panel.Effects)
+                    if (a.view?.clips?.isNotEmpty() == true) {
+                        a.selectMain()
+                        a.openPanel(Panel.Effects)
+                    } else {
+                        a.openPanel(Panel.Effects)
+                    }
                 },
                 Tool(ConcatIcons.Filter, stringResource(R.string.mediaPane_filters), active = panel == Panel.Filters) {
-                    a.selectMain()
-                    if (a.view?.clips?.isNotEmpty() == true) a.openPanel(Panel.Filters)
+                    if (a.view?.clips?.isNotEmpty() == true) {
+                        a.selectMain()
+                        a.openPanel(Panel.Filters)
+                    } else {
+                        a.openPanel(Panel.Filters)
+                    }
                 },
                 Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)),
                 Tool(ConcatIcons.Transition, stringResource(R.string.mediaPane_transitions), active = panel == Panel.Transitions, onClick = open(Panel.Transitions)),
@@ -693,9 +803,21 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         add(back)
         if (selected.kind == ClipKind.Text) add(Tool(ConcatIcons.TextMark, stringResource(R.string.titleBar_edit), active = panel == Panel.TextEdit, onClick = open(Panel.TextEdit)))
         add(Tool(ConcatIcons.Split, stringResource(R.string.phoneEditor_split), onClick = a.split))
-        if (selected.kind != ClipKind.Text) add(Tool(ConcatIcons.SpeedConstant, stringResource(R.string.common_speed), active = panel == Panel.Speed, onClick = open(Panel.Speed)))
+        if (selected.kind != ClipKind.Text && selected.kind != ClipKind.Layer && selected.kind != ClipKind.SoundLayer) {
+            add(Tool(ConcatIcons.SpeedConstant, stringResource(R.string.common_speed), active = panel == Panel.Speed, onClick = open(Panel.Speed)))
+        }
         if (sound) add(Tool(ConcatIcons.Volume, stringResource(R.string.phoneCommon_volume), active = panel == Panel.Volume, onClick = open(Panel.Volume)))
         if (sound) add(Tool(ConcatIcons.Curves, stringResource(R.string.motion_fade), active = panel == Panel.Fade, onClick = open(Panel.Fade)))
+        if (selected.keyframeable) {
+            add(
+                Tool(
+                    if (selected.hasKeyframes) ConcatIcons.KeyframeFilled else ConcatIcons.Keyframe,
+                    stringResource(R.string.phoneEditor_keyframe),
+                    active = panel == Panel.Keyframe || selected.hasKeyframes,
+                    onClick = open(Panel.Keyframe),
+                ),
+            )
+        }
         add(Tool(ConcatIcons.Trash, stringResource(R.string.common_delete), onClick = m::delete))
         add(Tool(ConcatIcons.Copy, stringResource(R.string.studio_duplicate), onClick = m::duplicate))
         add(Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects, onClick = open(Panel.Effects)))
@@ -777,6 +899,85 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (Stri
         confirmButton = { TextButton(onClick = { onRename(name) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.phoneCommon_rename)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+private fun SaveProgressDialog(
+    saveState: SaveState,
+    lastSavedAt: Long?,
+    autoSaveEnabled: Boolean,
+    intervalSec: Int,
+    onSaveNow: () -> Unit,
+    onUpdateAutoSave: (Boolean, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val savedTime = remember(lastSavedAt) {
+        lastSavedAt?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(it)) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ConcatColors.launchRaised,
+        title = { Text(stringResource(R.string.phoneSave_title), style = ConcatType.title, color = ConcatColors.fg) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    when {
+                        saveState == SaveState.Saving -> stringResource(R.string.phoneSave_saving)
+                        saveState == SaveState.Unsaved -> stringResource(R.string.phoneSave_unsaved)
+                        saveState == SaveState.Error -> stringResource(R.string.phoneSave_failed)
+                        savedTime != null -> stringResource(R.string.phoneSave_savedAt, savedTime)
+                        else -> stringResource(R.string.common_saved)
+                    },
+                    style = ConcatType.label,
+                    color = if (saveState == SaveState.Error) ConcatColors.danger else ConcatColors.fgMuted,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_autoSave), style = ConcatType.heading, color = ConcatColors.fg)
+                        Text(stringResource(R.string.settings_autoSaveHint), style = ConcatType.caption, color = ConcatColors.fgMuted)
+                    }
+                    Switch(
+                        checked = autoSaveEnabled,
+                        onCheckedChange = { onUpdateAutoSave(it, intervalSec) },
+                    )
+                }
+                if (autoSaveEnabled) {
+                    Text(stringResource(R.string.settings_autoSaveInterval), style = ConcatType.caption, color = ConcatColors.fgMuted)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        for (sec in AutoSavePrefs.INTERVALS) {
+                            ChoiceChip(
+                                autoSaveIntervalLabel(sec),
+                                selected = intervalSec == sec,
+                                onClick = { onUpdateAutoSave(true, sec) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSaveNow, enabled = saveState != SaveState.Saving) {
+                Text(stringResource(R.string.phoneSave_saveNow))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.phoneCommon_done)) }
+        },
+    )
+}
+
+@Composable
+private fun autoSaveIntervalLabel(sec: Int): String = when (sec) {
+    2 -> stringResource(R.string.settings_autoSaveInstant)
+    60 -> stringResource(R.string.settings_autoSave1Min)
+    else -> stringResource(R.string.settings_autoSaveSec, sec)
 }
 
 /**

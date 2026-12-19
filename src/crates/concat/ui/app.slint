@@ -316,6 +316,7 @@ export component App inherits Window {
     // the library callbacks above.
     in property <string> project-name: I18n.t("common.untitledProject");
     in property <string> project-status: I18n.t("common.saved");
+    in property <bool> project-dirty: false;
     in property <bool> macos;
     /// A sheet with pages of its own is the whole window, inside its safe
     /// area in any window too narrow for it to float as a card with room
@@ -408,6 +409,8 @@ export component App inherits Window {
     callback settings-playhead-chosen(index: int);
     callback settings-size-picked(index: int);
     callback settings-playhead-stops-changed(on: bool);
+    callback settings-auto-save-changed(on: bool);
+    callback settings-auto-save-interval-changed(index: int);
     callback settings-click-moves-playhead-changed(on: bool);
     callback settings-playhead-step-changed(index: int);
     callback settings-proxies-changed(on: bool);
@@ -441,6 +444,7 @@ export component App inherits Window {
     callback model-choose-file(id: string);
 
     callback open-settings();
+    callback save-clicked();
     callback export-clicked();
 
     /// The project sheet, opened from the Details panel.
@@ -751,6 +755,7 @@ export component App inherits Window {
                 deep: root.on-start;
                 project-name: root.project-name;
                 status: root.project-status;
+                dirty: root.project-dirty;
 
                 // Gate on the popup: click-outside / Escape close it without
                 // clearing Rust's open-menu, so the label would stay lit.
@@ -794,6 +799,7 @@ export component App inherits Window {
                     }
                 }
                 add-pane(kind) => { Editor.dock-add(kind); }
+                save-clicked => { root.save-clicked(); }
                 export-clicked => { root.export-clicked(); }
             }
 
@@ -1028,6 +1034,8 @@ export component App inherits Window {
         playhead-chosen(index) => { root.settings-playhead-chosen(index); }
         size-picked(index) => { root.settings-size-picked(index); }
         playhead-stops-changed(on) => { root.settings-playhead-stops-changed(on); }
+        auto-save-changed(on) => { root.settings-auto-save-changed(on); }
+        auto-save-interval-changed(index) => { root.settings-auto-save-interval-changed(index); }
         click-moves-playhead-changed(on) => { root.settings-click-moves-playhead-changed(on); }
         playhead-step-changed(index) => { root.settings-playhead-step-changed(index); }
         proxies-changed(on) => { root.settings-proxies-changed(on); }

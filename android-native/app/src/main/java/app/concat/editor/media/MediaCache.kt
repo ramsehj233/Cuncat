@@ -15,6 +15,7 @@ import app.concat.editor.api.ConcatApi
 import app.concat.editor.api.Peaks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -49,24 +50,43 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
     private val peaks = LruCache<String, Peaks>(48)
     private val pending = HashSet<Any>()
     private val refused = HashSet<Any>()
-    private val gate = Semaphore(2)
+    // One background strip/peak decode at a time so newly imported clips never
+    // saturate MediaCodec decoders or starve live playback/scrubbing.
+    private val gate = Semaphore(1)
+
+    /** Pauses new background thumbnail/peak fetches during active playback, import, or export. */
+    @Volatile
+    var paused: Boolean = false
+        private set
+
+    fun setPaused(pause: Boolean) {
+        val was = paused
+        paused = pause
+        if (was && !pause) version++
+    }
 
     /** The strip for [key], or the nearest one held for the same stretch, or null while it loads. */
     fun strip(key: StripKey): ImageBitmap? {
         strips.get(key)?.let { return it }
-        if (key !in pending && key !in refused) {
+        if (!paused && key !in pending && key !in refused) {
             pending += key
             scope.launch(Dispatchers.Main) {
                 try {
+                    // Brief yield lets newly imported clips start rendering their first frame
+                    // and avoids redundant fetches while pinch-zooming the timeline.
+                    delay(100)
+                    if (paused) return@launch
                     val image = gate.withPermit {
-                        val bytes = api.mediaFilmstrip(key.file, key.from, key.to, key.count, key.height)
+                        if (paused) return@withPermit null
+                        val h = key.height.coerceIn(16, MAX_STRIP_HEIGHT)
+                        val bytes = api.mediaFilmstrip(key.file, key.from, key.to, key.count.coerceAtMost(COUNTS.last()), h)
                         withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
                     }
                     if (image != null) {
                         strips.put(key, image)
                         nearest.put(key.range, image)
                         version++
-                    } else {
+                    } else if (!paused) {
                         refused += key
                     }
                 } catch (error: Exception) {
@@ -86,13 +106,20 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
     fun peaks(projectPath: String?, file: String): Peaks? {
         peaks.get(file)?.let { return it }
         val key = "peaks:$file"
-        if (key !in pending && key !in refused) {
+        if (!paused && key !in pending && key !in refused) {
             pending += key
             scope.launch(Dispatchers.Main) {
                 try {
-                    val outline = gate.withPermit { api.mediaPeaks(projectPath, file, PER_SECOND) }
-                    peaks.put(file, outline)
-                    version++
+                    delay(80)
+                    if (paused) return@launch
+                    val outline = gate.withPermit {
+                        if (paused) return@withPermit null
+                        api.mediaPeaks(projectPath, file, PER_SECOND)
+                    }
+                    if (outline != null) {
+                        peaks.put(file, outline)
+                        version++
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "no peaks for $file: ${error.message}")
                     refused += key
@@ -107,10 +134,11 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
     companion object {
         private const val TAG = "concat-media"
         private const val STRIP_BYTES = 24 * 1024 * 1024
+        private const val MAX_STRIP_HEIGHT = 72
         const val PER_SECOND = 20
 
-        /** The strip counts asked for: a few sizes, so zooming reuses strips rather than asking anew at every step. */
-        private val COUNTS = intArrayOf(1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 60)
+        /** The strip counts asked for: capped at 24 so newly imported videos load fast without stuttering playback. */
+        private val COUNTS = intArrayOf(1, 2, 3, 4, 6, 8, 12, 16, 24)
 
         fun bucket(wanted: Int): Int = COUNTS.firstOrNull { it >= wanted } ?: COUNTS.last()
     }

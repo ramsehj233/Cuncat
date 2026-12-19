@@ -56,6 +56,7 @@ object ConcatIcons {
     val Info: ImageVector by lazy { glyph("info", Layer(Paint.Stroked, "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 16v-4 M12 8h.01")) }
     val Help: ImageVector by lazy { glyph("help", Layer(Paint.Stroked, "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3 M12 17h.01")) }
     val Folder: ImageVector by lazy { glyph("folder", Layer(Paint.Stroked, "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z")) }
+    val Save: ImageVector by lazy { glyph("save", Layer(Paint.Stroked, "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7 M7 3v4a1 1 0 0 0 1 1h7")) }
     val Book: ImageVector by lazy { glyph("book", Layer(Paint.Stroked, "M12 5v16 M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0 -1.999 -2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0 -4 -2H4a2 2 0 0 0 -2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2a5 5 0 0 1 4 -2z")) }
     val CirclePlay: ImageVector by lazy { glyph("circle-play", Layer(Paint.Stroked, "M9 9.003a1 1 0 0 1 1.517 -.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0")) }
     val Bug: ImageVector by lazy { glyph("bug", Layer(Paint.Stroked, "M12 20v-9 M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1 -12 0v-3a4 4 0 0 1 4 -4z M14.12 3.88L16 2 M21 21a4 4 0 0 0 -3.81 -4 M21 5a4 4 0 0 1 -3.55 3.97 M22 13h-4 M3 21a4 4 0 0 1 3.81 -4 M3 5a4 4 0 0 0 3.55 3.97 M6 13H2 M8 2l1.88 1.88 M9 7.13V6a3 3 0 1 1 6 0v1.13")) }

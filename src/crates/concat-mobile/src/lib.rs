@@ -409,6 +409,17 @@ fn audio_specs(clips: &[concat_export::ExportClip]) -> Vec<ClipSpec> {
     concat_host::playback::audible(clips)
 }
 
+/// Extracts a human-readable message from a caught panic payload.
+pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "an unexpected internal error occurred in the editor engine".to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

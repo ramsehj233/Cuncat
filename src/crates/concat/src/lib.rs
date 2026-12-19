@@ -1196,6 +1196,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_text_style_default(on_window!(|state| {
         state.use_title_style_for_new();
     }));
+    editor.on_text_style_apply_all(on_window!(|state| {
+        state.apply_title_style_to_all();
+    }));
     editor.on_import_font(|| {
         Shell::with(|shell, _| {
             if shell.studio.borrow().session.is_none() {
@@ -2433,6 +2436,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
 
     // ── the dialogs ──
+    app.on_save_clicked(on_window!(|state| {
+        state.save(true);
+    }));
     app.on_export_clicked(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Open));
     }));
@@ -2640,6 +2646,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_playhead_stops_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::PlayheadStopsChanged(on)));
+    }));
+    app.on_settings_auto_save_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Settings(SettingsMsg::AutoSaveChanged(on)));
+    }));
+    app.on_settings_auto_save_interval_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::AutoSaveIntervalChanged(index)));
     }));
     app.on_settings_click_moves_playhead_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ClickMovesPlayheadChanged(on)));

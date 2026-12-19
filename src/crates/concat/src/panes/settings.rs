@@ -56,6 +56,10 @@ pub enum SettingsMsg {
     /// Show this run's log in the file manager.
     ShowLog,
     LanguageChanged(i32),
+    /// Auto-save enabled switch; see `Preferences::auto_save`.
+    AutoSaveChanged(bool),
+    /// Auto-save delay choice into `prefs::AUTO_SAVE_SECONDS`.
+    AutoSaveIntervalChanged(i32),
     /// The log level's row: an index into [`LOG_LEVELS`].
     LogLevelChanged(i32),
     PlayheadStopsChanged(bool),
@@ -449,6 +453,21 @@ impl SettingsPane {
                 log::info!("settings: Click moves the playhead {}", on_off(on));
                 studio.prefs.click_moves_playhead = Some(on);
                 studio.prefs.save(&studio.host.dirs);
+            }
+            SettingsMsg::AutoSaveChanged(on) => {
+                log::info!("settings: Auto-save {}", on_off(on));
+                studio.prefs.auto_save = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+                studio.on_autosave_prefs_changed();
+            }
+            SettingsMsg::AutoSaveIntervalChanged(index) => {
+                let Some(&secs) = prefs::AUTO_SAVE_SECONDS.get(index.max(0) as usize) else {
+                    return;
+                };
+                log::info!("settings: Auto-save interval {secs}s");
+                studio.prefs.auto_save_secs = Some(secs);
+                studio.prefs.save(&studio.host.dirs);
+                studio.on_autosave_prefs_changed();
             }
             SettingsMsg::PlayheadStepChanged(index) => {
                 let Some(step) = usize::try_from(index)
@@ -1298,6 +1317,8 @@ impl SettingsPane {
             ))),
             capturing: self.capturing.clone().unwrap_or_default().into(),
             language: self.language as i32,
+            auto_save: studio.prefs.auto_saves(),
+            auto_save_interval: studio.prefs.auto_save_index(),
             log_level: LOG_LEVELS
                 .iter()
                 .position(|level| *level == log::max_level())

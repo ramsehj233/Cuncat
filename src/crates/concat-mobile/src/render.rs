@@ -172,6 +172,21 @@ pub(crate) fn fit(video: (u32, u32), surface: (u32, u32)) -> (u32, u32) {
     (even(vw * scale), even(vh * scale))
 }
 
+/// Fitted preview frame capped on its short side so mobile playback and
+/// post-import scrubbing stay fluid even on 1080p/4K source clips, while
+/// Export and Save HD Frame continue rendering at full resolution.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn preview_fit(video: (u32, u32), surface: (u32, u32), max_short: u32) -> (u32, u32) {
+    let (w, h) = fit(video, surface);
+    let short = w.min(h);
+    if short <= max_short || max_short < 2 {
+        return (w, h);
+    }
+    let scale = f64::from(max_short) / f64::from(short);
+    let even = |value: f64| ((value.round() as u32) & !1).max(2);
+    (even(f64::from(w) * scale), even(f64::from(h) * scale))
+}
+
 /// Two seeks arriving closer than this count as a continuous scrub drag,
 /// decoded via fast nearest-keyframe seeks so the picture stays responsive.
 const SCRUB_GAP: Duration = Duration::from_millis(250);
@@ -391,6 +406,12 @@ fn run(rx: mpsc::Receiver<Msg>, playback: Arc<Playback>, stats: Arc<Mutex<Stats>
             let waited = ms(since.elapsed());
             if drawn.is_ok() {
                 scrub_total += waited;
+                // Warm up the next few frames when resting on an exact frame
+                // (e.g. right after importing a clip) so pressing Play starts
+                // smoothly without cold-decoder stutter.
+                if !nearest {
+                    drawing.prefetch(doc, at);
+                }
             }
             let total = scrub_total;
             stat(&|stats| {
@@ -459,7 +480,7 @@ mod target {
     use ndk::hardware_buffer_format::HardwareBufferFormat;
     use ndk::native_window::NativeWindow;
 
-    use super::{Doc, Drawn, fit, spec};
+    use super::{Doc, Drawn, preview_fit, spec};
 
     /// The device, kept across surfaces: a phone backgrounded and brought
     /// back gets a new Surface, not a new GPU.
@@ -566,9 +587,19 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
                 if rung > at {
                     continue;
                 }
-                match GpuTarget::new(window.clone(), width, height, backend) {
-                    Ok(target) => return Target::Gpu(Box::new(target)),
-                    Err(error) => log::warn!("{backend:?} would not draw on the surface ({error})"),
+                let cloned = window.clone();
+                let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    GpuTarget::new(cloned, width, height, backend)
+                }));
+                match attempt {
+                    Ok(Ok(target)) => return Target::Gpu(Box::new(target)),
+                    Ok(Err(error)) => {
+                        log::warn!("{backend:?} would not draw on the surface ({error})")
+                    }
+                    Err(payload) => log::warn!(
+                        "{backend:?} panicked while attaching surface ({})",
+                        crate::panic_message(payload)
+                    ),
                 }
             }
             Target::cpu(window, width, height)
@@ -644,14 +675,14 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 
         pub fn prefetch(&self, doc: &Doc, at: f64) {
             let size = match self {
-                Target::Gpu(gpu) => fit(doc.size(), (gpu.config.width, gpu.config.height)),
-                Target::Cpu(cpu) => fit(doc.size(), cpu.size),
+                Target::Gpu(gpu) => preview_fit(doc.size(), (gpu.config.width, gpu.config.height), 720),
+                Target::Cpu(cpu) => preview_fit(doc.size(), cpu.size, 480),
             };
             self.monitor().prefetch(
                 Arc::clone(&doc.clips),
                 &doc.frame,
                 spec(doc, at, size, true, false),
-                8,
+                6,
             );
         }
 
@@ -874,14 +905,21 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 
         fn draw(&mut self, doc: &Doc, at: f64, moving: bool, nearest: bool) -> Drawn {
             lose_when_asked(&self.gpu.device);
-            // The driver's word that the device is gone arrives when the
-            // device is polled; without this a draw on a lost device fails
-            // in whichever step touches it first and never says why.
-            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
             if self.gpu.lost.load(Ordering::Relaxed) {
                 return Err("the GPU device was lost".to_owned());
             }
-            let size = fit(doc.size(), (self.config.width, self.config.height));
+            // The driver's word that the device is gone arrives when the
+            // device is polled; guard against wgpu panicking on a lost parent
+            // device (e.g. Mali Vulkan `Error in Device::poll: Parent device is lost`).
+            let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.gpu.device.poll(wgpu::PollType::Poll)
+            }));
+            if !matches!(polled, Ok(Ok(_))) || self.gpu.lost.load(Ordering::Relaxed) {
+                self.gpu.lost.store(true, Ordering::Relaxed);
+                return Err("the GPU device was lost".to_owned());
+            }
+            let max_short = if moving || nearest { 720 } else { 900 };
+            let size = preview_fit(doc.size(), (self.config.width, self.config.height), max_short);
             let spec = spec(doc, at, size, moving, nearest);
             let started = Instant::now();
             // A frame that cannot be read is the footage's failure, not
@@ -892,7 +930,17 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
                     .frame_sources(Arc::clone(&doc.clips), &doc.frame, spec)?;
             let decoded = started.elapsed();
             let drawing = Instant::now();
-            let drawn = self.blit(doc, &sources, spec);
+            let drawn = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.blit(doc, &sources, spec)
+            })) {
+                Ok(outcome) => outcome,
+                Err(payload) => {
+                    let reason = crate::panic_message(payload);
+                    log::error!("preview blit panicked (marking GPU lost): {reason}");
+                    self.gpu.lost.store(true, Ordering::Relaxed);
+                    Err(reason)
+                }
+            };
             match &drawn {
                 Ok(()) => self.failures = 0,
                 Err(_) => self.failures += 1,
@@ -1020,7 +1068,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 
     impl CpuTarget {
         fn draw(&mut self, doc: &Doc, at: f64, moving: bool, nearest: bool) -> Drawn {
-            let size = fit(doc.size(), self.size);
+            let size = preview_fit(doc.size(), self.size, 480);
             let spec = spec(doc, at, size, moving, nearest);
             let started = Instant::now();
             let rgba = self

@@ -539,8 +539,19 @@ pub const MEMORY_BUDGET: wgpu::MemoryBudgetThresholds = wgpu::MemoryBudgetThresh
 pub fn memory_budget() -> wgpu::MemoryBudgetThresholds {
     static BUDGET: std::sync::OnceLock<wgpu::MemoryBudgetThresholds> = std::sync::OnceLock::new();
     *BUDGET.get_or_init(|| {
+        // On Android unified-memory GPUs (Mali, Adreno, PowerVR),
+        // VK_EXT_memory_budget reflects overall system RAM pressure and trips
+        // false-positive device loss at 99% during export alongside MediaCodec.
+        let default_budget = if cfg!(target_os = "android") {
+            wgpu::MemoryBudgetThresholds {
+                for_resource_creation: None,
+                for_device_loss: None,
+            }
+        } else {
+            MEMORY_BUDGET
+        };
         let Ok(raw) = std::env::var("CONCAT_GPU_BUDGET") else {
-            return MEMORY_BUDGET;
+            return default_budget;
         };
         let budget = parse_budget(&raw);
         match budget {
@@ -551,7 +562,7 @@ pub fn memory_budget() -> wgpu::MemoryBudgetThresholds {
             ),
             None => log::warn!("CONCAT_GPU_BUDGET={raw} is neither off nor 1-99; ignored"),
         }
-        budget.unwrap_or(MEMORY_BUDGET)
+        budget.unwrap_or(default_budget)
     })
 }
 
@@ -1236,6 +1247,24 @@ fn work_format(adapter: &wgpu::Adapter) -> wgpu::TextureFormat {
     }
 }
 
+/// Outcome of a panic-guarded [`wgpu::Device::poll`] call.
+enum SafePoll {
+    Ok,
+    Timeout,
+    Lost(String),
+}
+
+/// Human-readable message extracted from a caught panic payload.
+fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "unexpected GPU driver panic".to_owned()
+    }
+}
+
 /// One rung of the adapters a compositor is opened on: a set of APIs, and
 /// whether it is the software adapter among them or the hardware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1498,7 +1527,16 @@ impl WgpuCompositor {
         } else {
             wgpu::Backends::VULKAN
         };
-        let choices: &[bool] = if software_only {
+        // Android phones have no wgpu software adapter (WARP/lavapipe); asking
+        // `software_only` there returns empty so recovery falls cleanly to CPU,
+        // while normal rungs try Vulkan first and OpenGL ES explicitly second
+        // (unlike `Backends::all()`, which always returns Vulkan again on Mali).
+        if android && software_only {
+            return Vec::new();
+        }
+        let choices: &[bool] = if android {
+            &[false]
+        } else if software_only {
             &[true]
         } else {
             &[false, true]
@@ -1510,6 +1548,12 @@ impl WgpuCompositor {
         // Below DX12's two the CPU draws instead, slower, and says so.
         let apis: &[wgpu::Backends] = if cfg!(windows) {
             &[own]
+        } else if android {
+            if safe {
+                &[wgpu::Backends::GL]
+            } else {
+                &[wgpu::Backends::VULKAN, wgpu::Backends::GL]
+            }
         } else {
             &[own, wgpu::Backends::all()]
         };
@@ -1677,7 +1721,20 @@ impl WgpuCompositor {
                     });
                 }
             }));
-            let mut compositor = Self::drawing_in(device, queue, work);
+            let mut compositor = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || Self::drawing_in(device, queue, work),
+            )) {
+                Ok(compositor) => compositor,
+                Err(payload) => {
+                    log::error!(
+                        "compositor: {} ({:?}) panicked during pipeline creation: {}",
+                        info.name,
+                        info.backend,
+                        panic_detail(payload)
+                    );
+                    return None;
+                }
+            };
             compositor.uncaught = uncaught;
             compositor.gone = gone;
             compositor.lost_reason = lost_reason;
@@ -2358,8 +2415,42 @@ impl WgpuCompositor {
 
     /// Waits for everything submitted so far, for at most [`DEVICE_WAIT`]:
     /// every wait the compositor makes, so none of them can hang an export.
-    fn wait(&self) -> Result<(), wgpu::PollError> {
+    fn wait(&self) -> Result<(), String> {
         self.wait_for(None, DEVICE_WAIT, true)
+    }
+
+    /// Polls `self.device` without ever panicking if the driver lost the parent
+    /// device (for example Mali Vulkan raising `Error in Device::poll:
+    /// Validation Error — Parent device is lost`). Any non-timeout error or
+    /// panic marks the device gone so recovery moves to the next rung cleanly.
+    fn safe_poll(&self, poll_type: wgpu::PollType) -> SafePoll {
+        if self.dead() {
+            return SafePoll::Lost("the GPU device was lost".to_owned());
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.device.poll(poll_type)
+        })) {
+            Ok(Ok(_)) => SafePoll::Ok,
+            Ok(Err(wgpu::PollError::Timeout)) => SafePoll::Timeout,
+            Ok(Err(error)) => {
+                let detail = error.to_string();
+                self.mark_poll_lost(&detail);
+                SafePoll::Lost(detail)
+            }
+            Err(payload) => {
+                let detail = panic_detail(payload);
+                self.mark_poll_lost(&detail);
+                SafePoll::Lost(detail)
+            }
+        }
+    }
+
+    fn mark_poll_lost(&self, detail: &str) {
+        self.gone.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut reason) = self.lost_reason.lock() {
+            reason.get_or_insert_with(|| detail.to_owned());
+        }
+        log::error!("gpu: Device::poll failed (device marked lost): {detail}");
     }
 
     /// Waits for `submission` - everything so far when `None` - for at
@@ -2374,7 +2465,10 @@ impl WgpuCompositor {
         submission: Option<wgpu::SubmissionIndex>,
         limit: std::time::Duration,
         frame: bool,
-    ) -> Result<(), wgpu::PollError> {
+    ) -> Result<(), String> {
+        if self.dead() {
+            return Err("the GPU device was lost".to_owned());
+        }
         // Counted a look at a time, each at most a second: a laptop shut
         // mid-wait, on a clock that runs on through sleep, would otherwise
         // wake to a wait of hours and a device taken for hung.
@@ -2389,13 +2483,13 @@ impl WgpuCompositor {
         let mut overdue = None;
         loop {
             let look = std::time::Instant::now();
-            match self.device.poll(wgpu::PollType::Wait {
+            match self.safe_poll(wgpu::PollType::Wait {
                 submission_index: submission.clone(),
                 timeout: Some(WAIT_SLICE.min(limit)),
             }) {
-                Ok(_) => return Ok(()),
-                Err(wgpu::PollError::Timeout) => {}
-                Err(error) => return Err(error),
+                SafePoll::Ok => return Ok(()),
+                SafePoll::Timeout => {}
+                SafePoll::Lost(error) => return Err(error),
             }
             // A backend that cannot wait - OpenGL's, when its fence will
             // not be waited on - answers at once: not spun on.
@@ -2426,7 +2520,7 @@ impl WgpuCompositor {
                     self.hung_up(false);
                 }
                 drop(overdue);
-                return Err(wgpu::PollError::Timeout);
+                return Err(format!("timed out after {limit:?}"));
             }
         }
     }
@@ -2490,12 +2584,12 @@ impl WgpuCompositor {
                 // The map was let go unanswered: its device is gone.
                 Err(RecvTimeoutError::Disconnected) => return None,
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.gone.load(std::sync::atomic::Ordering::Relaxed)
-                        || began.elapsed() >= DEVICE_WAIT
-                    {
+                    if self.dead() || began.elapsed() >= DEVICE_WAIT {
                         return None;
                     }
-                    let _ = self.device.poll(wgpu::PollType::Poll);
+                    if matches!(self.safe_poll(wgpu::PollType::Poll), SafePoll::Lost(_)) {
+                        return None;
+                    }
                 }
             }
         }
@@ -2936,16 +3030,27 @@ impl WgpuCompositor {
             self.say_why(|| plan.summary());
             return None;
         }
-        let (draws, vertices) = self.prepare(plan);
-        self.write_vertices(&vertices);
-        let (canvas, canvas_texture, canvas_view) = self.canvas(plan.width, plan.height);
-        let texture = self.presentable(plan.width, plan.height);
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self.encode(&canvas_view, &canvas_texture, &draws, clear_of(plan.canvas));
-        self.resolve(&mut encoder, (plan.width, plan.height), canvas, &view);
-        self.queue.submit([encoder.finish()]);
-        self.retire();
-        Some(texture)
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (draws, vertices) = self.prepare(plan);
+            self.write_vertices(&vertices);
+            let (canvas, canvas_texture, canvas_view) = self.canvas(plan.width, plan.height);
+            let texture = self.presentable(plan.width, plan.height);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder =
+                self.encode(&canvas_view, &canvas_texture, &draws, clear_of(plan.canvas));
+            self.resolve(&mut encoder, (plan.width, plan.height), canvas, &view);
+            self.queue.submit([encoder.finish()]);
+            self.retire();
+            texture
+        })) {
+            Ok(texture) => Some(texture),
+            Err(payload) => {
+                let detail = panic_detail(payload);
+                self.mark_poll_lost(&detail);
+                self.dead = true;
+                None
+            }
+        }
     }
 
     /// Runs `pass` once over a sixteen-pixel-square picture and waits at
@@ -5060,7 +5165,18 @@ impl Compositor for WgpuCompositor {
                 self.say_why(|| plan.summary());
                 return Frame::black(plan.width, plan.height);
             }
-            if let Some(frame) = self.render_once(plan) {
+            let drawn = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.render_once(plan)
+            })) {
+                Ok(frame) => frame,
+                Err(payload) => {
+                    let detail = panic_detail(payload);
+                    self.mark_poll_lost(&detail);
+                    self.dead = true;
+                    None
+                }
+            };
+            if let Some(frame) = drawn {
                 return frame;
             }
         }
@@ -5069,11 +5185,31 @@ impl Compositor for WgpuCompositor {
     fn submit(&mut self, plan: &FramePlan) -> bool {
         // Never more on their way back than there are buffers for: the
         // oldest is the caller's to collect first.
-        self.in_flight.len() < READBACKS && self.submit_plan(plan)
+        if self.in_flight.len() >= READBACKS || self.dead() {
+            return false;
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.submit_plan(plan))) {
+            Ok(ok) => ok,
+            Err(payload) => {
+                let detail = panic_detail(payload);
+                self.mark_poll_lost(&detail);
+                self.dead = true;
+                false
+            }
+        }
     }
 
     fn collect(&mut self) -> Option<crate::Drawn> {
-        self.collect_oldest()
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.collect_oldest())) {
+            Ok(drawn) => drawn,
+            Err(payload) => {
+                let detail = panic_detail(payload);
+                self.mark_poll_lost(&detail);
+                self.dead = true;
+                self.in_flight.clear();
+                None
+            }
+        }
     }
 
     fn planar(&mut self, layout: Option<concat_core::frame::YuvLayout>) {

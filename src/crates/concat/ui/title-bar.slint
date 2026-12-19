@@ -113,6 +113,8 @@ export component TitleBar inherits Rectangle {
     in property <string> project-name: I18n.t("common.untitledProject");
     /// "saved", "saving…" — the little truth beside the name. Empty hides it.
     in property <string> status: I18n.t("common.saved");
+    /// Whether the project has unsaved progress waiting to be written.
+    in property <bool> dirty;
     /// Leaves room for the traffic lights and drops nothing else; on other
     /// platforms the strip starts at the left edge.
     in property <bool> macos: true;
@@ -168,6 +170,7 @@ export component TitleBar inherits Rectangle {
     callback account-clicked(at-x: length);
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
+    callback save-clicked();
     callback export-clicked();
 
     height: 32px;
@@ -334,6 +337,44 @@ export component TitleBar inherits Rectangle {
             HeaderIconButton {
                 glyph: Glyph.settings;
                 clicked => { root.open-settings(); }
+            }
+        }
+
+        if !root.minimal && !root.covered: VerticalLayout {
+            alignment: center;
+            padding-left: 4px;
+
+            save-button := Rectangle {
+                width: save-label.width + save-icon.width + 22px;
+                height: 24px;
+                border-radius: Theme.r-sm;
+                border-width: 1px;
+                border-color: root.dirty ? Theme.accent : Theme.line-strong;
+                background: save-touch.has-hover ? Theme.field : Colors.transparent;
+
+                animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+                save-icon := Icon {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.check;
+                    size: 12px;
+                    tint: root.dirty ? Theme.accent : Theme.fg-muted;
+                }
+
+                save-label := Text {
+                    x: save-icon.x + save-icon.width + 4px;
+                    y: (parent.height - self.height) / 2;
+                    text: I18n.t("studio.save");
+                    color: root.dirty ? Theme.accent : Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: Theme.weight-title;
+                }
+
+                save-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.save-clicked(); }
+                }
             }
         }
 

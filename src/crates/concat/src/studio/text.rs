@@ -323,6 +323,69 @@ impl Studio {
         self.notify(&t("textPanel.newTitlesUseThisStyle"), false);
     }
 
+    /// Applies the selected title's font and style (family, weight, italic,
+    /// underline, strike, case, alignment, size, color, opacity, shadow,
+    /// stroke, background plate) to every title clip on the active sequence
+    /// in one undo step, keeping each title's own words intact.
+    pub fn apply_title_style_to_all(&mut self) {
+        self.flush_commit();
+        let Some(style) = self
+            .edit_targets()
+            .first()
+            .and_then(|id| self.clip(id))
+            .and_then(doc_view::title)
+            .cloned()
+        else {
+            return;
+        };
+        let doc = self.doc().clone();
+        let mut commands = Vec::new();
+        let mut count = 0usize;
+        for lane_id in doc_view::lanes(&doc) {
+            if self.lane_locked(lane_id) {
+                continue;
+            }
+            if let Some(lane) = doc_view::lane(&doc, lane_id)
+                && let Some(look) = lane.captions.as_ref()
+            {
+                let next = model::CaptionLook::of(&style, look.offset_y);
+                if next != *look {
+                    commands.push(Command::SetCaptionLook {
+                        lane: lane_id,
+                        look: Some(next),
+                    });
+                }
+            }
+            for (item_id, item) in doc_view::on_lane(&doc, lane_id) {
+                let Some(own) = doc_view::title(item) else {
+                    continue;
+                };
+                count += 1;
+                let next = Title {
+                    content: own.content.clone(),
+                    runs: own.runs.clone(),
+                    ..style.clone()
+                };
+                if next != *own {
+                    let mut patch = ItemPatch::default();
+                    patch.title = Some(next);
+                    commands.push(Command::UpdateClip {
+                        item: item_id,
+                        patch,
+                    });
+                }
+            }
+        }
+        if !commands.is_empty() {
+            let command = match commands.len() {
+                1 => commands.remove(0),
+                _ => Command::Batch { commands },
+            };
+            self.apply(command);
+        }
+        self.notify(&tf("textPanel.appliedToAll", &[&count]), false);
+    }
+
     /// The inspector's gesture is over: what differs between the echo and
     /// the session becomes commands, as one batch.
     /// An inspector control changed something on the echo and wants it

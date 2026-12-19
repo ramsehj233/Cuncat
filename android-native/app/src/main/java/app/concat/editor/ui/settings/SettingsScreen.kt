@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,12 +27,15 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -110,6 +114,8 @@ fun SettingsScreen(onBack: () -> Unit, model: SettingsViewModel = viewModel()) {
         ) {
             item { Heading(stringResource(R.string.settings_language)) }
             item { LanguageRow() }
+            item { Heading(stringResource(R.string.settings_autoSave)) }
+            item { AutoSaveCard() }
             item { Heading(stringResource(R.string.phoneSettings_captionsModels)) }
             items(models.info.transcribers, key = { "t-${it.id}" }) { info ->
                 ModelRow(info, models.downloads[info.id]?.fraction, onDownload = { model.models.download(info) }, onDelete = { deleting = info })
@@ -226,6 +232,47 @@ private fun LanguageChoice(name: String, chosen: Boolean, onClick: () -> Unit) =
         fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
     )
+
+@Composable
+private fun AutoSaveCard() {
+    val context = LocalContext.current
+    val cfg by AutoSavePrefs.observe(context).collectAsStateWithLifecycle()
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surface).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_autoSave), color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.settings_autoSaveHint), color = Palette.muted, fontSize = 12.sp)
+            }
+            Switch(
+                checked = cfg.enabled,
+                onCheckedChange = { AutoSavePrefs.update(context, it, cfg.intervalSec) },
+            )
+        }
+        if (cfg.enabled) {
+            Text(stringResource(R.string.settings_autoSaveInterval), color = Palette.muted, fontSize = 12.sp)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (sec in AutoSavePrefs.INTERVALS) {
+                    val label = when (sec) {
+                        2 -> stringResource(R.string.settings_autoSaveInstant)
+                        60 -> stringResource(R.string.settings_autoSave1Min)
+                        else -> stringResource(R.string.settings_autoSaveSec, sec)
+                    }
+                    FilterChip(
+                        selected = cfg.intervalSec == sec,
+                        onClick = { AutoSavePrefs.update(context, true, sec) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun Heading(text: String) =

@@ -58,6 +58,17 @@ import org.json.JSONObject
 data class Placement(val scale: Double, val offsetX: Double, val offsetY: Double, val rotation: Double) {
     companion object {
         fun of(clip: Clip) = Placement(clip.scale, clip.offsetX, clip.offsetY, clip.rotation)
+
+        fun of(clip: Clip, position: Double): Placement {
+            if (!clip.hasKeyframes || clip.duration <= 1e-6) return of(clip)
+            val at = ((position - clip.start) / clip.duration).coerceIn(0.0, 1.0)
+            return Placement(
+                scale = clip.valueAt("scale", at, clip.scale),
+                offsetX = clip.valueAt("offsetX", at, clip.offsetX),
+                offsetY = clip.valueAt("offsetY", at, clip.offsetY),
+                rotation = clip.valueAt("rotation", at, clip.rotation),
+            )
+        }
     }
 }
 
@@ -248,7 +259,7 @@ fun PreviewOverlay(
         if (selected != null) appear.animateTo(1f, Motion.tweenShort())
     }
     // The document caught up with what was drawn: let the live copy go.
-    val committed = view.clip(live?.first)?.let { Placement.of(it) }
+    val committed = view.clip(live?.first)?.let { Placement.of(it, position) }
     LaunchedEffect(committed) { if (!moving) live = null }
     val committedMask = view.clip(liveMask?.first)?.masks?.firstOrNull()?.toString()
     LaunchedEffect(committedMask, maskEditing) { if (!moving) liveMask = null }
@@ -265,7 +276,7 @@ fun PreviewOverlay(
                     .thenByDescending { it.kind == ClipKind.Text }
                     .thenByDescending { order.indexOf(it.trackId) },
             )
-            .firstOrNull { boxOf(v, it, Placement.of(it), frame, currentBounds).contains(point, 8f) }
+            .firstOrNull { boxOf(v, it, Placement.of(it, currentPosition), frame, currentBounds).contains(point, 8f) }
     }
 
     var lastTap by remember { mutableStateOf(Pair("", 0L)) }
@@ -409,7 +420,7 @@ fun PreviewOverlay(
                 val hit = hitTest(down.position, frame)
                 val over = hit?.takeIf { it.id != chosen?.id && it.trackId != mainTrackId }
                 if (chosen != null) {
-                    val box = boxOf(v, chosen, live?.takeIf { it.first == chosen.id }?.second ?: Placement.of(chosen), frame, currentBounds)
+                    val box = boxOf(v, chosen, live?.takeIf { it.first == chosen.id }?.second ?: Placement.of(chosen, currentPosition), frame, currentBounds)
                     when {
                         box.corners.any { (it - down.position).getDistance() < handleReach } -> grip = Grip.Corner
                         over == null && box.contains(down.position, 6f) -> grip = Grip.Body
@@ -435,7 +446,7 @@ fun PreviewOverlay(
                 down.consume()
                 if (clip.id != currentSelected) select(clip.id)
 
-                val start = live?.takeIf { it.first == clip.id }?.second ?: Placement.of(clip)
+                val start = live?.takeIf { it.first == clip.id }?.second ?: Placement.of(clip, currentPosition)
                 var now = start
                 val startBox = boxOf(v, clip, start, frame, currentBounds)
                 val grabbed = down.position - startBox.anchor
@@ -601,7 +612,7 @@ fun PreviewOverlay(
         }
 
         // Standard Clip Transform Box
-        val placement = live?.takeIf { it.first == clip.id }?.second ?: Placement.of(clip)
+        val placement = live?.takeIf { it.first == clip.id }?.second ?: Placement.of(clip, position)
         val box = boxOf(view, clip, placement, frame, bounds)
         val alpha = appear.value
         val outline = Path().apply {

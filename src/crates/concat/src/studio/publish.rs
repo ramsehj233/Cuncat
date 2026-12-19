@@ -238,11 +238,12 @@ impl Studio {
     /// save changes. The autosave publishes only this - a whole publish a
     /// second and a half after every edit was all cost (#622).
     pub fn publish_status(&self, app: &App) {
+        app.set_project_dirty(self.dirty);
         app.set_project_status(
             if self.dirty {
-                "unsaved changes"
+                t("studio.unsavedChanges")
             } else {
-                "saved"
+                t("common.saved")
             }
             .into(),
         );
