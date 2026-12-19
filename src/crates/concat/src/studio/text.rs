@@ -367,8 +367,10 @@ impl Studio {
                     ..style.clone()
                 };
                 if next != *own {
-                    let mut patch = ItemPatch::default();
-                    patch.title = Some(next);
+                    let patch = ItemPatch {
+                        title: Some(next),
+                        ..ItemPatch::default()
+                    };
                     commands.push(Command::UpdateClip {
                         item: item_id,
                         patch,

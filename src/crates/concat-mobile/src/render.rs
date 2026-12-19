@@ -675,7 +675,9 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 
         pub fn prefetch(&self, doc: &Doc, at: f64) {
             let size = match self {
-                Target::Gpu(gpu) => preview_fit(doc.size(), (gpu.config.width, gpu.config.height), 720),
+                Target::Gpu(gpu) => {
+                    preview_fit(doc.size(), (gpu.config.width, gpu.config.height), 720)
+                }
                 Target::Cpu(cpu) => preview_fit(doc.size(), cpu.size, 480),
             };
             self.monitor().prefetch(

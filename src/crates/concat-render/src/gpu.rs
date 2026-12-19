@@ -1672,7 +1672,7 @@ impl WgpuCompositor {
             // The reason, when it dies, in the log: see the window's device.
             // What wgpu says is kept for `say_why`, which adds what the
             // device's own API says and what was being drawn.
-            let name = info.name;
+            let name = info.name.clone();
             let lost = name.clone();
             let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let marked = std::sync::Arc::clone(&gone);
@@ -1721,9 +1721,9 @@ impl WgpuCompositor {
                     });
                 }
             }));
-            let mut compositor = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || Self::drawing_in(device, queue, work),
-            )) {
+            let mut compositor = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Self::drawing_in(device, queue, work)
+            })) {
                 Ok(compositor) => compositor,
                 Err(payload) => {
                     log::error!(

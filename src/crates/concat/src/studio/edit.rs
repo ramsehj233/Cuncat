@@ -659,16 +659,12 @@ impl Studio {
         };
         // Debounced after the last change, not after the first:
         // a drag that commits ten edits saves once.
-        self.autosave.start(
-            slint::TimerMode::SingleShot,
-            delay,
-            || {
-                crate::host::Shell::with(|shell, app| {
-                    shell.studio.borrow_mut().save(false);
-                    shell.studio.borrow().publish_status(&app);
-                });
-            },
-        );
+        self.autosave.start(slint::TimerMode::SingleShot, delay, || {
+            crate::host::Shell::with(|shell, app| {
+                shell.studio.borrow_mut().save(false);
+                shell.studio.borrow().publish_status(&app);
+            });
+        });
     }
 
     /// Applies updated Auto-Save preferences immediately on the open project.
