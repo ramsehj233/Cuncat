@@ -2272,7 +2272,7 @@ impl ExportJob {
                 } else {
                     "Unexpected internal error during export".to_owned()
                 };
-                log::error!("export job {} panicked (caught): {message}", self.name);
+                eprintln!("export job {} panicked (caught): {message}", self.name);
                 Err(Halt::Failed(message))
             }
         };
