@@ -364,6 +364,18 @@ fn encoded(light: f32) -> u8 {
 /// blend expresses; the GPU samples a copy of the ground for these two
 /// (audit 2026-09-23, #10).
 #[inline]
+fn to_disp(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c > 0.0 { c.powf(1.0 / 2.4) } else { 0.0 }
+}
+
+#[inline]
+fn from_disp(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c > 0.0 { c.powf(2.4) } else { 0.0 }
+}
+
+#[inline]
 fn mix(blend: Blend, colour: f32, under: f32, alpha: f32) -> f32 {
     let over = colour * alpha;
     match blend {
@@ -373,6 +385,65 @@ fn mix(blend: Blend, colour: f32, under: f32, alpha: f32) -> f32 {
         Blend::Add => over + under,
         Blend::Lighten => colour.max(under) * alpha + under * (1.0 - alpha),
         Blend::Darken => colour.min(under) * alpha + under * (1.0 - alpha),
+        Blend::Overlay => {
+            let s = to_disp(colour);
+            let d = to_disp(under);
+            let b = if d < 0.5 {
+                2.0 * d * s
+            } else {
+                1.0 - 2.0 * (1.0 - d) * (1.0 - s)
+            };
+            from_disp(b) * alpha + under * (1.0 - alpha)
+        }
+        Blend::HardLight => {
+            let s = to_disp(colour);
+            let d = to_disp(under);
+            let b = if s < 0.5 {
+                2.0 * s * d
+            } else {
+                1.0 - 2.0 * (1.0 - s) * (1.0 - d)
+            };
+            from_disp(b) * alpha + under * (1.0 - alpha)
+        }
+        Blend::SoftLight => {
+            let s = to_disp(colour);
+            let d = to_disp(under);
+            let b = if s <= 0.5 {
+                d - (1.0 - 2.0 * s) * d * (1.0 - d)
+            } else {
+                let dd = if d <= 0.25 {
+                    ((16.0 * d - 12.0) * d + 4.0) * d
+                } else {
+                    d.sqrt()
+                };
+                d + (2.0 * s - 1.0) * (dd - d)
+            };
+            from_disp(b) * alpha + under * (1.0 - alpha)
+        }
+        Blend::ColorDodge => {
+            let s = to_disp(colour);
+            let d = to_disp(under);
+            let b = if d <= 0.0 {
+                0.0
+            } else if s >= 1.0 {
+                1.0
+            } else {
+                (d / (1.0 - s).max(1e-5)).min(1.0)
+            };
+            from_disp(b) * alpha + under * (1.0 - alpha)
+        }
+        Blend::ColorBurn => {
+            let s = to_disp(colour);
+            let d = to_disp(under);
+            let b = if d >= 1.0 {
+                1.0
+            } else if s <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - d) / s.max(1e-5)).min(1.0)
+            };
+            from_disp(b) * alpha + under * (1.0 - alpha)
+        }
     }
 }
 

@@ -22,12 +22,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::projects::{self, ProjectInfo};
+use crate::session;
 
 /// Fixed streaming copy buffer (64 KiB) to keep mobile memory usage flat.
 const STREAM_BUF: usize = 64 * 1024;
 
 /// Maximum entry / archive size for classic 32-bit ZIP headers (4 GiB - 1).
 const ZIP32_LIMIT: u64 = u32::MAX as u64;
+
+/// Relative subdirectory where Android pre-stages `content://` URIs before export.
+const URI_CACHE_REL: &str = "media/.bundle_uri_cache";
 
 /// Summary returned after exporting a `.cuncat` portable project bundle.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -40,24 +44,57 @@ pub struct BundleReport {
     pub files: usize,
     /// Total size of the written `.cuncat` archive in bytes.
     pub bytes: u64,
-    /// Paths that were missing on disk during export and skipped cleanly.
+    /// Paths that were missing or unreadable during export (with error reason).
     pub missing: Vec<String>,
 }
 
 /// Exports the project folder at `project_dir` into a self-contained portable
 /// `.cuncat` ZIP archive at `output_path`.
+///
+/// Packs the full timeline document (`project.concat`, stored inside the ZIP as
+/// `project.json` with every media/font/LUT/reference path rewritten to
+/// `media/<unique_file>`), the project manifest (`concat.json`), thumbnails, and
+/// streaming 64 KiB copies of all referenced media files.
 pub fn export_bundle(project_dir: &Path, output_path: &Path) -> Result<BundleReport, String> {
-    let manifest = projects::manifest_path(project_dir);
-    if !manifest.is_file() {
+    let manifest_file = projects::manifest_path(project_dir);
+    if !manifest_file.is_file() {
         return Err(format!(
             "no project manifest found in {}",
             project_dir.display()
         ));
     }
-    let raw_text = fs::read_to_string(&manifest)
-        .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
-    let mut doc: Value = serde_json::from_str(&raw_text)
-        .map_err(|error| format!("project file is not valid JSON: {error}"))?;
+    let manifest_text = fs::read_to_string(&manifest_file)
+        .map_err(|error| format!("could not read {}: {error}", manifest_file.display()))?;
+    let manifest_val: Value = serde_json::from_str(&manifest_text)
+        .map_err(|error| format!("project manifest is not valid JSON: {error}"))?;
+
+    // Read the actual full timeline document (`project.concat`), falling back to
+    // `project.concat.prev` or legacy embedded manifest JSON if not yet migrated.
+    let doc_path = session::document_path(project_dir);
+    let prev_path = project_dir.join(format!("{}.prev", session::DOCUMENT));
+    let mut doc: Value = if doc_path.is_file() {
+        let raw = fs::read_to_string(&doc_path)
+            .map_err(|error| format!("could not read {}: {error}", doc_path.display()))?;
+        serde_json::from_str(&raw)
+            .map_err(|error| format!("{} is not valid JSON: {error}", doc_path.display()))?
+    } else if prev_path.is_file() {
+        eprintln!(
+            "[cuncat-bundle] {} not found; falling back to {}",
+            doc_path.display(),
+            prev_path.display()
+        );
+        let raw = fs::read_to_string(&prev_path)
+            .map_err(|error| format!("could not read {}: {error}", prev_path.display()))?;
+        serde_json::from_str(&raw)
+            .map_err(|error| format!("{} is not valid JSON: {error}", prev_path.display()))?
+    } else {
+        eprintln!(
+            "[cuncat-bundle] warning: {} not found in {}; exporting manifest only",
+            session::DOCUMENT,
+            project_dir.display()
+        );
+        manifest_val.clone()
+    };
 
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
@@ -82,16 +119,20 @@ pub fn export_bundle(project_dir: &Path, output_path: &Path) -> Result<BundleRep
 
     let project_bytes = serde_json::to_vec(&doc)
         .map_err(|error| format!("could not serialize project.json: {error}"))?;
-    let project_name = doc
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest_val)
+        .map_err(|error| format!("could not serialize concat.json: {error}"))?;
+    let project_name = manifest_val
         .get("name")
         .and_then(Value::as_str)
+        .or_else(|| doc.get("name").and_then(Value::as_str))
         .unwrap_or("Concat Project")
         .to_owned();
     let meta_bytes = serde_json::to_vec_pretty(&serde_json::json!({
         "format": "cuncat-bundle",
-        "version": 1,
+        "version": 2,
         "name": project_name,
         "mediaCount": entries.len(),
+        "missingCount": missing.len(),
     }))
     .map_err(|error| format!("could not serialize bundle metadata: {error}"))?;
 
@@ -100,22 +141,54 @@ pub fn export_bundle(project_dir: &Path, output_path: &Path) -> Result<BundleRep
     let mut zip = ZipStreamWriter::new(file);
 
     zip.write_bytes("project.json", &project_bytes)?;
+    zip.write_bytes("concat.json", &manifest_bytes)?;
     zip.write_bytes("cuncat-bundle.json", &meta_bytes)?;
 
-    // Preserve cover thumbnail if present in the project folder.
-    for cover_name in ["cover.jpg", "cover.png", "cover.webp"] {
-        let cover_path = project_dir.join(cover_name);
-        if cover_path.is_file() {
-            zip.stream_file(cover_name, &cover_path)?;
+    // Preserve cover thumbnail and card metadata if present in the project folder.
+    for extra_name in [
+        "cover.jpg",
+        "cover.png",
+        "cover.webp",
+        ".concat-thumb.png",
+        ".concat-card.json",
+    ] {
+        let extra_path = project_dir.join(extra_name);
+        if extra_path.is_file()
+            && let Err(error) = zip.stream_file(extra_name, &extra_path)
+        {
+            eprintln!(
+                "[cuncat-bundle] warning: skipped optional asset {}: {error}",
+                extra_path.display()
+            );
         }
     }
 
-    let bundled_count = entries.len();
+    let mut bundled_count = 0usize;
     for (zip_rel, src_path) in &entries {
-        zip.stream_file(zip_rel, src_path)?;
+        match zip.stream_file(zip_rel, src_path) {
+            Ok(()) => bundled_count += 1,
+            Err(error) => {
+                eprintln!(
+                    "[cuncat-bundle] error streaming media {} -> {zip_rel}: {error}",
+                    src_path.display()
+                );
+                return Err(format!(
+                    "failed to package media {}: {error}",
+                    src_path.display()
+                ));
+            }
+        }
     }
 
     let total_bytes = zip.finish()?;
+    if !missing.is_empty() {
+        eprintln!(
+            "[cuncat-bundle] exported {} ({bundled_count} media, {total_bytes}B), missing {}: {:?}",
+            output_path.display(),
+            missing.len(),
+            missing
+        );
+    }
     Ok(BundleReport {
         output: output_path.to_string_lossy().into_owned(),
         files: bundled_count,
@@ -137,28 +210,54 @@ pub fn import_bundle(
     }
     let mut reader = ZipStreamReader::open(bundle_path)?;
 
-    // Read project.json (or concat.json fallback) first to learn the project name.
-    let manifest_entry = if reader.has_entry("project.json") {
+    // Read full timeline document (`project.json` or `project.concat`).
+    let doc_entry = if reader.has_entry("project.json") {
         "project.json"
+    } else if reader.has_entry(session::DOCUMENT) {
+        session::DOCUMENT
     } else if reader.has_entry("concat.json") {
         "concat.json"
     } else {
         return Err("invalid .cuncat archive: missing project.json".to_owned());
     };
 
-    let manifest_bytes = reader.read_entry_bytes(manifest_entry, 64 * 1024 * 1024)?;
-    let mut doc: Value = serde_json::from_slice(&manifest_bytes)
+    let doc_bytes = reader.read_entry_bytes(doc_entry, 64 * 1024 * 1024)?;
+    let mut doc: Value = serde_json::from_slice(&doc_bytes)
         .map_err(|error| format!("project.json inside bundle is invalid: {error}"))?;
+
+    // Read optional manifest (`concat.json`) and bundle metadata (`cuncat-bundle.json`).
+    let manifest_opt: Option<Value> =
+        if doc_entry != "concat.json" && reader.has_entry("concat.json") {
+            let bytes = reader.read_entry_bytes("concat.json", 4 * 1024 * 1024)?;
+            serde_json::from_slice(&bytes).ok()
+        } else {
+            None
+        };
+    let meta_opt: Option<Value> = if reader.has_entry("cuncat-bundle.json") {
+        reader
+            .read_entry_bytes("cuncat-bundle.json", 1024 * 1024)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    } else {
+        None
+    };
 
     let fallback_name = bundle_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Imported Project");
-    let raw_name = doc
-        .get("name")
-        .and_then(Value::as_str)
+    let raw_name = manifest_opt
+        .as_ref()
+        .and_then(|m| m.get("name").and_then(Value::as_str))
+        .or_else(|| {
+            meta_opt
+                .as_ref()
+                .and_then(|m| m.get("name").and_then(Value::as_str))
+        })
+        .or_else(|| doc.get("name").and_then(Value::as_str))
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or(fallback_name);
+        .unwrap_or(fallback_name)
+        .to_owned();
 
     fs::create_dir_all(projects_parent_dir).map_err(|error| {
         format!(
@@ -167,14 +266,18 @@ pub fn import_bundle(
         )
     })?;
 
-    let dest_dir = unique_project_dir(projects_parent_dir, raw_name);
+    let dest_dir = unique_project_dir(projects_parent_dir, &raw_name);
     fs::create_dir_all(&dest_dir)
         .map_err(|error| format!("could not create {}: {error}", dest_dir.display()))?;
 
-    // Stream all media/ and cover files out of the archive cleanly.
+    // Stream all media/, thumbnail, and cover files out of the archive cleanly.
     let entry_names: Vec<String> = reader.entry_names();
     for name in entry_names {
-        if name == "project.json" || name == "concat.json" || name == "cuncat-bundle.json" {
+        if name == "project.json"
+            || name == session::DOCUMENT
+            || name == "concat.json"
+            || name == "cuncat-bundle.json"
+        {
             continue;
         }
         let safe_rel = sanitize_relative_path(&name)?;
@@ -185,19 +288,81 @@ pub fn import_bundle(
         reader.extract_entry_to_file(&name, &target)?;
     }
 
-    // Rewrite every portable `media/...` (and `fonts/...`) path back to local absolute paths.
+    // Rewrite every portable `media/...` path back to local absolute paths.
     rewrite_paths_for_import(&mut doc, &dest_dir);
 
-    let concat_json = dest_dir.join("concat.json");
-    let out_text = serde_json::to_string_pretty(&doc)
-        .map_err(|error| format!("could not serialize imported project: {error}"))?;
-    fs::write(&concat_json, out_text)
-        .map_err(|error| format!("could not write {}: {error}", concat_json.display()))?;
+    let is_concat_doc = doc.get(concat_doc::file::MARKER).is_some();
+    if is_concat_doc {
+        let project_concat = session::document_path(&dest_dir);
+        let doc_out = serde_json::to_vec(&doc)
+            .map_err(|error| format!("could not serialize imported project.concat: {error}"))?;
+        fs::write(&project_concat, &doc_out)
+            .map_err(|error| format!("could not write {}: {error}", project_concat.display()))?;
+
+        // Write concat.json manifest so projects::open & recents match on Windows & Android.
+        let manifest_val = manifest_opt.unwrap_or_else(|| synthesize_manifest(&doc, &raw_name));
+        let manifest_out = serde_json::to_string_pretty(&manifest_val)
+            .map_err(|error| format!("could not serialize imported concat.json: {error}"))?;
+        let concat_json = dest_dir.join("concat.json");
+        fs::write(&concat_json, manifest_out)
+            .map_err(|error| format!("could not write {}: {error}", concat_json.display()))?;
+    } else {
+        // Legacy or manifest-only v1 bundle fallback.
+        let concat_json = dest_dir.join("concat.json");
+        let out_text = serde_json::to_string_pretty(&doc)
+            .map_err(|error| format!("could not serialize imported project: {error}"))?;
+        fs::write(&concat_json, out_text)
+            .map_err(|error| format!("could not write {}: {error}", concat_json.display()))?;
+    }
 
     let dest_str = dest_dir.to_string_lossy().into_owned();
     let info = projects::open(&dest_str)?;
     let _ = projects::remember(config_dir, &info);
     Ok(info)
+}
+
+fn synthesize_manifest(doc: &Value, name: &str) -> Value {
+    let mut width = 1080u64;
+    let mut height = 1920u64;
+    let mut rate_num = 30i64;
+    let mut rate_den = 1i64;
+
+    if let Some(seqs) = doc.get("sequences").and_then(Value::as_object) {
+        let showing = doc
+            .get("view")
+            .and_then(|v| v.get("showing"))
+            .and_then(Value::as_str);
+        let chosen = showing
+            .and_then(|id| seqs.get(id))
+            .or_else(|| seqs.values().next());
+        if let Some(frame) = chosen.and_then(|s| s.get("frame")) {
+            if let Some(w) = frame.get("width").and_then(Value::as_u64) {
+                width = w.max(16);
+            }
+            if let Some(h) = frame.get("height").and_then(Value::as_u64) {
+                height = h.max(16);
+            }
+            if let Some(rate) = frame.get("rate") {
+                if let Some(n) = rate.get("num").and_then(Value::as_i64) {
+                    rate_num = n.max(1);
+                }
+                if let Some(d) = rate.get("den").and_then(Value::as_i64) {
+                    rate_den = d.max(1);
+                }
+            }
+        }
+    }
+
+    serde_json::json!({
+        "concat": env!("CARGO_PKG_VERSION"),
+        "name": name,
+        "video": {
+            "width": width,
+            "height": height,
+            "rateNum": rate_num,
+            "rateDen": rate_den,
+        }
+    })
 }
 
 fn unique_project_dir(parent: &Path, name: &str) -> PathBuf {
@@ -254,13 +419,131 @@ fn sanitize_relative_path(name: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn resolve_source_path(raw: &str, project_dir: &Path) -> PathBuf {
-    let p = PathBuf::from(raw);
-    if p.is_absolute() {
-        p
-    } else {
-        project_dir.join(p)
+/// Deterministic 64-bit FNV-1a hex digest used to match Android `ContentResolver`
+/// pre-staged files for `content://` URIs.
+fn fnv1a_hex(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in text.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    format!("{hash:016x}")
+}
+
+fn decode_percent(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Resolves a media path (absolute, relative to `project_dir`, `file://` URI,
+/// Android `content://` pre-staged cache, or project-local folder fallback) to
+/// a readable file path on disk.
+fn resolve_source_path(raw: &str, project_dir: &Path) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty path".to_owned());
+    }
+
+    // 1. Android `content://` URI pre-staged into `<project_dir>/media/.bundle_uri_cache/`
+    if trimmed.starts_with("content://") {
+        let prefix = fnv1a_hex(trimmed);
+        let cache_dir = project_dir.join(URI_CACHE_REL);
+        if let Ok(entries) = fs::read_dir(&cache_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if let Some(s) = name.to_str()
+                    && (s == prefix || s.starts_with(&format!("{prefix}.")))
+                {
+                    let candidate = entry.path();
+                    if File::open(&candidate).is_ok() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+        }
+        return Err("Android content:// URI could not be staged for file reading".to_owned());
+    }
+
+    // 2. Strip `file://` URI scheme if present
+    let normalized = if let Some(rest) = trimmed.strip_prefix("file://") {
+        let decoded = decode_percent(rest);
+        // Handle Windows `file:///C:/...` -> `C:/...`
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b':' {
+            decoded[1..].to_owned()
+        } else {
+            decoded
+        }
+    } else {
+        trimmed.to_owned()
+    };
+
+    let direct = PathBuf::from(&normalized);
+    let primary = if direct.is_absolute() {
+        direct.clone()
+    } else {
+        project_dir.join(&direct)
+    };
+    if primary.is_file() {
+        File::open(&primary).map_err(|error| format!("unreadable ({error})"))?;
+        return Ok(primary);
+    }
+
+    // 2b. Normalize Windows backslashes if moving projects across OSes.
+    if normalized.contains('\\') {
+        let slashed = normalized.replace('\\', "/");
+        let alt = PathBuf::from(&slashed);
+        let alt_path = if alt.is_absolute() {
+            alt
+        } else {
+            project_dir.join(&alt)
+        };
+        if alt_path.is_file() && File::open(&alt_path).is_ok() {
+            return Ok(alt_path);
+        }
+    }
+
+    // 3. Project-local fallback (handles media moved inside project folder)
+    if let Some(file_name) = direct.file_name() {
+        for subdir in [
+            "media",
+            "media/stock",
+            "media/color",
+            "audio",
+            "assets",
+            "cache",
+        ] {
+            let candidate = project_dir.join(subdir).join(file_name);
+            if candidate.is_file() && File::open(&candidate).is_ok() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    Err(format!("file not found at {}", primary.display()))
 }
 
 fn register_asset(
@@ -271,23 +554,23 @@ fn register_asset(
     missing: &mut Vec<String>,
     next_index: &mut usize,
 ) -> Option<String> {
-    if raw.is_empty() || raw.starts_with("media/") {
-        let resolved = resolve_source_path(raw, project_dir);
-        if !resolved.is_file() {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let resolved = match resolve_source_path(raw, project_dir) {
+        Ok(path) => path,
+        Err(reason) => {
+            eprintln!("[cuncat-bundle] skipping unreadable media '{raw}': {reason}");
+            missing.push(format!("{raw} ({reason})"));
             return None;
         }
-    }
-    let resolved = resolve_source_path(raw, project_dir);
+    };
     let key = fs::canonicalize(&resolved)
         .unwrap_or_else(|_| resolved.clone())
         .to_string_lossy()
         .into_owned();
     if let Some(existing) = seen.get(&key) {
         return Some(existing.clone());
-    }
-    if !resolved.is_file() {
-        missing.push(raw.to_owned());
-        return None;
     }
     let rel = format!("media/{:04}_{}", *next_index, safe_file_component(&resolved));
     *next_index += 1;
@@ -362,8 +645,10 @@ fn rewrite_named_fields_export(
     match node {
         Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if (k == "lutPath" || k == "refImagePath")
-                    && let Some(raw) = v.as_str().map(str::to_owned)
+                if matches!(
+                    k.as_str(),
+                    "lutPath" | "refImagePath" | "lut_path" | "ref_image_path"
+                ) && let Some(raw) = v.as_str().map(str::to_owned)
                     && !raw.is_empty()
                     && let Some(rel) =
                         register_asset(&raw, project_dir, seen, entries, missing, next_index)
@@ -395,8 +680,10 @@ fn rewrite_paths_for_import(doc: &mut Value, dest_dir: &Path) {
         match node {
             Value::Object(map) => {
                 for (k, v) in map.iter_mut() {
-                    if (k == "path" || k == "lutPath" || k == "refImagePath")
-                        && let Some(raw) = v.as_str()
+                    if matches!(
+                        k.as_str(),
+                        "path" | "lutPath" | "refImagePath" | "lut_path" | "ref_image_path"
+                    ) && let Some(raw) = v.as_str()
                         && let Some(abs) = resolve_rel(raw)
                     {
                         *v = Value::String(abs);

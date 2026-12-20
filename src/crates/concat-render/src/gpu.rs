@@ -342,6 +342,89 @@ fn fs_darken(in: VsOut) -> @location(0) vec4<f32> {
     let s = shade(in);
     return vec4<f32>(min(s.rgb, ground_at(in.position)) * s.a, s.a);
 }
+
+fn to_disp(v: vec3<f32>) -> vec3<f32> {
+    let c = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(
+        vec3<f32>(0.0),
+        pow(max(c, vec3<f32>(1e-6)), vec3<f32>(1.0 / 2.4)),
+        c > vec3<f32>(0.0),
+    );
+}
+
+fn from_disp(v: vec3<f32>) -> vec3<f32> {
+    let c = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(
+        vec3<f32>(0.0),
+        pow(max(c, vec3<f32>(1e-6)), vec3<f32>(2.4)),
+        c > vec3<f32>(0.0),
+    );
+}
+
+@fragment
+fn fs_overlay(in: VsOut) -> @location(0) vec4<f32> {
+    let s = shade(in);
+    let cs = to_disp(s.rgb);
+    let cd = to_disp(ground_at(in.position));
+    let one = vec3<f32>(1.0);
+    let lo = 2.0 * cd * cs;
+    let hi = one - 2.0 * (one - cd) * (one - cs);
+    let blended = from_disp(select(hi, lo, cd < vec3<f32>(0.5)));
+    return vec4<f32>(blended * s.a, s.a);
+}
+
+@fragment
+fn fs_hard_light(in: VsOut) -> @location(0) vec4<f32> {
+    let s = shade(in);
+    let cs = to_disp(s.rgb);
+    let cd = to_disp(ground_at(in.position));
+    let one = vec3<f32>(1.0);
+    let lo = 2.0 * cs * cd;
+    let hi = one - 2.0 * (one - cs) * (one - cd);
+    let blended = from_disp(select(hi, lo, cs < vec3<f32>(0.5)));
+    return vec4<f32>(blended * s.a, s.a);
+}
+
+@fragment
+fn fs_soft_light(in: VsOut) -> @location(0) vec4<f32> {
+    let s = shade(in);
+    let cs = to_disp(s.rgb);
+    let cd = to_disp(ground_at(in.position));
+    let one = vec3<f32>(1.0);
+    let dd_lo = ((16.0 * cd - vec3<f32>(12.0)) * cd + vec3<f32>(4.0)) * cd;
+    let dd_hi = sqrt(max(cd, vec3<f32>(0.0)));
+    let dd = select(dd_hi, dd_lo, cd <= vec3<f32>(0.25));
+    let lo = cd - (one - 2.0 * cs) * cd * (one - cd);
+    let hi = cd + (2.0 * cs - one) * (dd - cd);
+    let blended = from_disp(select(hi, lo, cs <= vec3<f32>(0.5)));
+    return vec4<f32>(blended * s.a, s.a);
+}
+
+@fragment
+fn fs_color_dodge(in: VsOut) -> @location(0) vec4<f32> {
+    let s = shade(in);
+    let cs = to_disp(s.rgb);
+    let cd = to_disp(ground_at(in.position));
+    let one = vec3<f32>(1.0);
+    let zero = vec3<f32>(0.0);
+    let div = min(one, cd / max(one - cs, vec3<f32>(1e-5)));
+    let mid = select(div, one, cs >= one);
+    let blended = from_disp(select(mid, zero, cd <= zero));
+    return vec4<f32>(blended * s.a, s.a);
+}
+
+@fragment
+fn fs_color_burn(in: VsOut) -> @location(0) vec4<f32> {
+    let s = shade(in);
+    let cs = to_disp(s.rgb);
+    let cd = to_disp(ground_at(in.position));
+    let one = vec3<f32>(1.0);
+    let zero = vec3<f32>(0.0);
+    let div = one - min(one, (one - cd) / max(cs, vec3<f32>(1e-5)));
+    let mid = select(div, zero, cs <= zero);
+    let blended = from_disp(select(mid, one, cd >= one));
+    return vec4<f32>(blended * s.a, s.a);
+}
 "#;
 
 /// The format everything is drawn in: half floats a channel, so a stack
@@ -1275,15 +1358,31 @@ pub struct Rung {
     pub software: bool,
 }
 
+/// Index into [`WgpuCompositor::ground_pipelines`] for blends that sample a
+/// copy of the ground texture before drawing.
+fn ground_blend_index(blend: Blend) -> Option<usize> {
+    match blend {
+        Blend::Lighten => Some(0),
+        Blend::Darken => Some(1),
+        Blend::Overlay => Some(2),
+        Blend::HardLight => Some(3),
+        Blend::SoftLight => Some(4),
+        Blend::ColorDodge => Some(5),
+        Blend::ColorBurn => Some(6),
+        Blend::Normal | Blend::Multiply | Blend::Screen | Blend::Add => None,
+    }
+}
+
 /// A compositor that draws on the GPU. See the module docs.
 pub struct WgpuCompositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
     /// One pipeline per blend mode, indexed as `Blend::ALL` is.
     pipelines: Vec<wgpu::RenderPipeline>,
-    /// Lighten, then Darken: the two blends that sample the ground, drawn
-    /// with a third bind group and plain source-over.
-    ground_pipelines: [wgpu::RenderPipeline; 2],
+    /// Blends that sample a copy of the ground texture (Lighten, Darken,
+    /// Overlay, HardLight, SoftLight, ColorDodge, ColorBurn), indexed by
+    /// `ground_blend_index`.
+    ground_pipelines: [wgpu::RenderPipeline; 7],
     /// An uploaded frame into the working format.
     upload_pipeline: wgpu::RenderPipeline,
     /// A finished frame out of the working format into eight bits: as it
@@ -2112,6 +2211,15 @@ impl WgpuCompositor {
                         dst_factor: BlendFactor::One,
                         operation: BlendOperation::Min,
                     },
+                    Blend::Overlay
+                    | Blend::HardLight
+                    | Blend::SoftLight
+                    | Blend::ColorDodge
+                    | Blend::ColorBurn => wgpu::BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::OneMinusSrcAlpha,
+                        operation: BlendOperation::Add,
+                    },
                 };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("concat compositor"),
@@ -2149,7 +2257,16 @@ impl WgpuCompositor {
             bind_group_layouts: &[Some(&bind_layout), Some(&bind_layout), Some(&bind_layout)],
             immediate_size: 0,
         });
-        let ground_pipelines = ["fs_lighten", "fs_darken"].map(|entry| {
+        let ground_pipelines = [
+            "fs_lighten",
+            "fs_darken",
+            "fs_overlay",
+            "fs_hard_light",
+            "fs_soft_light",
+            "fs_color_dodge",
+            "fs_color_burn",
+        ]
+        .map(|entry| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&ground_layout),
@@ -2774,7 +2891,8 @@ impl WgpuCompositor {
             Some(stack) => self.mask_pass(layer.mask.as_deref(), &stack, &geometry),
             None => self.mask_of(layer.mask.as_deref()),
         };
-        let ground = matches!(layer.blend, Blend::Lighten | Blend::Darken)
+        let ground = ground_blend_index(layer.blend)
+            .is_some()
             .then(|| self.claim(plan.width, plan.height));
         draws.push(Draw {
             size,
@@ -3362,7 +3480,7 @@ impl WgpuCompositor {
         for &(index, draw) in draws {
             match draw.ground {
                 Some(ground) => {
-                    let which = usize::from(draw.blend == Blend::Darken);
+                    let which = ground_blend_index(draw.blend).unwrap_or(0);
                     pass.set_pipeline(&self.ground_pipelines[which]);
                     pass.set_bind_group(2, &self.pool[&size][ground].bind_group, &[]);
                 }

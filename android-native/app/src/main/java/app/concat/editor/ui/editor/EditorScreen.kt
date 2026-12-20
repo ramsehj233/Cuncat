@@ -5,6 +5,7 @@ package app.concat.editor.ui.editor
 
 import android.app.Application
 import android.content.Intent
+import android.text.format.Formatter
 import androidx.compose.ui.res.stringResource
 import app.concat.editor.R
 import androidx.activity.compose.BackHandler
@@ -117,10 +118,10 @@ import org.json.JSONObject
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, Splice, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Splice, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -230,7 +231,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     val saveEditorBundle = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destUri ->
         val staged = ui.exportedBundle
         if (destUri != null && staged != null) {
-            model.saveExportedBundleToUri(staged.first, destUri)
+            model.saveExportedBundleToUri(staged.file, destUri)
         }
     }
     fun addMedia() = pickVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
@@ -472,6 +473,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                             when (shownPanel) {
                                 Panel.Speed -> selected?.let { SpeedPanel(it, model::setSpeed, close) }
                                 Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, model::detachAudio, model::setAudioProcessor, close) }
+                                Panel.Splice -> selected?.let { SplicePanel(it, model::setBlend, model::setOpacity, close) }
                                 Panel.Opacity -> selected?.let { OpacityPanel(it, model::setOpacity, close) }
                                 Panel.Fade -> selected?.let { FadePanel(it, model::setFades, close) }
                                 Panel.Crop -> selected?.let { CropPanel(it, { patch -> model.setLook(R.string.clipInspector_crop, patch) }, close) }
@@ -648,14 +650,31 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
             onDismiss = { saveDialog = false },
         )
     }
-    ui.exportedBundle?.let { (file, fileName) ->
+    ui.exportedBundle?.let { bundle ->
+        val sizeText = Formatter.formatShortFileSize(context, bundle.bytes)
         AlertDialog(
             onDismissRequest = model::dismissExportedBundle,
             containerColor = ConcatColors.launchRaised,
             title = { Text(stringResource(R.string.bundle_readyTitle), style = ConcatType.title, color = ConcatColors.fg) },
-            text = { Text(fileName, style = ConcatType.body, color = ConcatColors.fgMuted) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text(
+                        stringResource(R.string.bundle_readyBody, bundle.fileName, bundle.filesCount, sizeText),
+                        style = ConcatType.body,
+                        color = ConcatColors.fgMuted,
+                    )
+                    if (bundle.missing.isNotEmpty()) {
+                        val previewMissing = bundle.missing.take(3).joinToString("\n") { "• $it" }
+                        Text(
+                            stringResource(R.string.bundle_missingWarning, bundle.missing.size) + "\n$previewMissing",
+                            style = ConcatType.caption,
+                            color = ConcatColors.warn,
+                        )
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { saveEditorBundle.launch(fileName) }) {
+                TextButton(onClick = { saveEditorBundle.launch(bundle.fileName) }) {
                     Text(stringResource(R.string.bundle_saveToDevice), color = ConcatColors.accent)
                 }
             },
@@ -663,17 +682,17 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     TextButton(onClick = {
                         try {
-                            val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                            val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.files", bundle.file)
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "application/octet-stream"
                                 putExtra(Intent.EXTRA_STREAM, shareUri)
-                                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                putExtra(Intent.EXTRA_SUBJECT, bundle.fileName)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            context.startActivity(Intent.createChooser(intent, fileName))
+                            context.startActivity(Intent.createChooser(intent, bundle.fileName))
                             model.dismissExportedBundle()
                         } catch (_: Exception) {
-                            saveEditorBundle.launch(fileName)
+                            saveEditorBundle.launch(bundle.fileName)
                         }
                     }) { Text(stringResource(R.string.bundle_share)) }
                     TextButton(onClick = model::dismissExportedBundle) { Text(stringResource(R.string.common_cancel)) }
@@ -965,12 +984,21 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         )
     }
     val picture = selected.kind == ClipKind.Video || selected.kind == ClipKind.Image
+    val visual = selected.kind != ClipKind.Audio && selected.kind != ClipKind.SoundLayer
+    val isOverlay = visual && selected.trackId != mainTrackId
     val sound = selected.kind == ClipKind.Video || selected.kind == ClipKind.Audio
     val moved = selected.scale != 1.0 || selected.offsetX != 0.0 || selected.offsetY != 0.0 || selected.rotation != 0.0
+    val spliceTool = Tool(
+        ConcatIcons.Transition,
+        stringResource(R.string.splice_title),
+        active = panel == Panel.Splice || selected.blend != "normal",
+        onClick = open(Panel.Splice),
+    )
     return buildList {
         add(back)
         if (selected.kind == ClipKind.Text) add(Tool(ConcatIcons.TextMark, stringResource(R.string.titleBar_edit), active = panel == Panel.TextEdit, onClick = open(Panel.TextEdit)))
         add(Tool(ConcatIcons.Split, stringResource(R.string.phoneEditor_split), onClick = a.split))
+        if (isOverlay) add(spliceTool)
         if (selected.kind != ClipKind.Text && selected.kind != ClipKind.Layer && selected.kind != ClipKind.SoundLayer) {
             add(Tool(ConcatIcons.SpeedConstant, stringResource(R.string.common_speed), active = panel == Panel.Speed, onClick = open(Panel.Speed)))
         }
@@ -996,6 +1024,7 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
             add(Tool(ConcatIcons.Pipette, stringResource(R.string.colorStudio_title), active = panel == Panel.ColorStudio || graded, onClick = open(Panel.ColorStudio)))
         }
         add(Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) { a.catalogue(Shelf.Effects, true) })
+        if (visual && !isOverlay) add(spliceTool)
         if (selected.kind != ClipKind.Audio) add(Tool(ConcatIcons.Eye, stringResource(R.string.common_opacity), active = panel == Panel.Opacity, onClick = open(Panel.Opacity)))
         if (picture) add(Tool(ConcatIcons.FlipH, stringResource(R.string.motion_flip), active = selected.flipH, onClick = m::flip))
         if (selected.placeable) add(Tool(ConcatIcons.Wand, stringResource(R.string.phoneClipLook_animation), active = panel == Panel.Animation, onClick = open(Panel.Animation)))

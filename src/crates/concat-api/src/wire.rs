@@ -2568,10 +2568,15 @@ fn patch(item: &m::Item, model: &Model, patch: &ClipPatch) -> Result<doc::ItemPa
             .transpose()?,
         blend: patch.blend.as_deref().map(|name| match name {
             "multiply" => m::Blend::Multiply,
-            "screen" => m::Blend::Screen,
-            "add" => m::Blend::Add,
+            "screen" | "filter" => m::Blend::Screen,
+            "add" | "linear-dodge" | "linearDodge" => m::Blend::Add,
             "lighten" => m::Blend::Lighten,
             "darken" => m::Blend::Darken,
+            "overlay" => m::Blend::Overlay,
+            "hard-light" | "hardLight" => m::Blend::HardLight,
+            "soft-light" | "softLight" => m::Blend::SoftLight,
+            "color-dodge" | "colorDodge" => m::Blend::ColorDodge,
+            "color-burn" | "colorBurn" => m::Blend::ColorBurn,
             _ => m::Blend::Normal,
         }),
         crop: patch.crop.map(|crop| {

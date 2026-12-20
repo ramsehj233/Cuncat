@@ -368,7 +368,22 @@ impl Studio {
                     },
                     |studio, _, _, result| match result {
                         Ok(report) => {
-                            studio.notify(&tf("bundle.exported", &[&report.files]), false);
+                            if report.missing.is_empty() {
+                                studio.notify(&tf("bundle.exported", &[&report.files]), false);
+                            } else {
+                                log::warn!(
+                                    "bundle: exported with {} missing file(s): {:?}",
+                                    report.missing.len(),
+                                    report.missing
+                                );
+                                studio.notify(
+                                    &tf(
+                                        "bundle.exportedWithMissing",
+                                        &[&report.files, &report.missing.len()],
+                                    ),
+                                    true,
+                                );
+                            }
                         }
                         Err(error) => {
                             log::error!("bundle: export failed: {error}");

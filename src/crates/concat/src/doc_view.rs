@@ -1437,6 +1437,11 @@ pub fn engine_blend(blend: &Blend) -> concat_core::Blend {
         Blend::Add => Engine::Add,
         Blend::Lighten => Engine::Lighten,
         Blend::Darken => Engine::Darken,
+        Blend::Overlay => Engine::Overlay,
+        Blend::HardLight => Engine::HardLight,
+        Blend::SoftLight => Engine::SoftLight,
+        Blend::ColorDodge => Engine::ColorDodge,
+        Blend::ColorBurn => Engine::ColorBurn,
     }
 }
 
@@ -1450,6 +1455,11 @@ pub fn doc_blend(blend: concat_core::Blend) -> Blend {
         Engine::Add => Blend::Add,
         Engine::Lighten => Blend::Lighten,
         Engine::Darken => Blend::Darken,
+        Engine::Overlay => Blend::Overlay,
+        Engine::HardLight => Blend::HardLight,
+        Engine::SoftLight => Blend::SoftLight,
+        Engine::ColorDodge => Blend::ColorDodge,
+        Engine::ColorBurn => Blend::ColorBurn,
     }
 }
 

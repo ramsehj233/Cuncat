@@ -239,6 +239,119 @@ fun OpacityPanel(clip: Clip, onApply: (Double) -> Unit, onClose: () -> Unit) {
     }
 }
 
+private data class SpliceOption(
+    val id: String,
+    val labelRes: Int,
+    val backColor: Color,
+    val frontColor: Color,
+    val overlapColor: Color,
+)
+
+private val SPLICE_OPTIONS = listOf(
+    SpliceOption("normal", R.string.clipInspector_normal, Color(0xFF3E4656), Color(0xFF8EA4C8), Color(0xFF8EA4C8)),
+    SpliceOption("darken", R.string.clipInspector_darken, Color(0xFF6B7B94), Color(0xFF2B3240), Color(0xFF1A1E26)),
+    SpliceOption("lighten", R.string.clipInspector_lighten, Color(0xFF384252), Color(0xFFCEDCF2), Color(0xFFEBF3FF)),
+    SpliceOption("screen", R.string.clipInspector_screen, Color(0xFF3C4D66), Color(0xFF82B8FF), Color(0xFFD6ECFF)),
+    SpliceOption("overlay", R.string.clipInspector_overlay, Color(0xFF283447), Color(0xFF6BA6FF), Color(0xFF3D7AE0)),
+    SpliceOption("hard-light", R.string.clipInspector_hardLight, Color(0xFF212B3B), Color(0xFF9AC5FF), Color(0xFF1F5EC9)),
+    SpliceOption("soft-light", R.string.clipInspector_softLight, Color(0xFF374354), Color(0xFF9BB4D6), Color(0xFF6C88B2)),
+    SpliceOption("multiply", R.string.clipInspector_multiply, Color(0xFF607494), Color(0xFF475C7D), Color(0xFF1C273B)),
+    SpliceOption("color-burn", R.string.clipInspector_colorBurn, Color(0xFF6E5346), Color(0xFF42271D), Color(0xFF1C0C08)),
+    SpliceOption("color-dodge", R.string.clipInspector_colorDodge, Color(0xFF3B4E6B), Color(0xFFA8D4FF), Color(0xFFFFFFFF)),
+    SpliceOption("add", R.string.clipInspector_add, Color(0xFF3A4963), Color(0xFF88BEFF), Color(0xFFF0F8FF)),
+)
+
+/**
+ * CapCut-style Splice / Blend panel for overlays and visual clips:
+ * offers Normal, Darken (Pergelap), Lighten (Percerah), Filter (Screen), Overlay,
+ * Hard Light (Keras), Soft Light (Lembut), Multiply, Color Burn, Color Dodge, and Linear Dodge (Add),
+ * paired with a live Opacity slider directly underneath.
+ */
+@Composable
+fun SplicePanel(
+    clip: Clip,
+    onBlend: (String) -> Unit,
+    onOpacity: (Double) -> Unit,
+    onClose: () -> Unit,
+) {
+    var opacity by remember(clip.id, clip.opacity) { mutableFloatStateOf(clip.opacity.toFloat()) }
+    ToolPanel(stringResource(R.string.splice_panelTitle), onClose = onClose, onConfirm = onClose) {
+        PanelLabel(stringResource(R.string.splice_hint))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+        ) {
+            items(SPLICE_OPTIONS, key = { it.id }) { option ->
+                val selected = clip.blend == option.id
+                Column(
+                    modifier = Modifier
+                        .width(74.dp)
+                        .clip(RoundedCornerShape(Radii.md))
+                        .background(if (selected) ConcatColors.accentSoft else ConcatColors.raised)
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) ConcatColors.accent else ConcatColors.line,
+                            shape = RoundedCornerShape(Radii.md),
+                        )
+                        .clickable { onBlend(option.id) }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    // Dual-disc blend swatch illustrating how the overlay meets the footage beneath.
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(Radii.sm))
+                            .background(ConcatColors.well),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 4.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(option.backColor),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 4.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(option.frontColor),
+                        )
+                        Box(
+                            Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(option.overlapColor),
+                        )
+                    }
+                    Text(
+                        text = stringResource(option.labelRes),
+                        style = ConcatType.badge,
+                        color = if (selected) ConcatColors.accent else ConcatColors.fg,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        ValueSlider(
+            label = stringResource(R.string.common_opacity),
+            value = opacity,
+            range = 0f..1f,
+            format = { "${(it * 100).toInt()}%" },
+            onChange = { opacity = it },
+            onDone = { onOpacity(opacity.toDouble()) },
+        )
+    }
+}
+
 /** Sound ramps in and out. */
 @Composable
 fun FadePanel(clip: Clip, onApply: (Double, Double) -> Unit, onClose: () -> Unit) {

@@ -331,6 +331,11 @@ fn picture(
         Some("add") => Blend::Add,
         Some("lighten") => Blend::Lighten,
         Some("darken") => Blend::Darken,
+        Some("overlay") => Blend::Overlay,
+        Some("hard-light") => Blend::HardLight,
+        Some("soft-light") => Blend::SoftLight,
+        Some("color-dodge") => Blend::ColorDodge,
+        Some("color-burn") => Blend::ColorBurn,
         Some(other) => Blend::Unknown(build.raw(&Value::String(other.to_owned()))),
     };
     if let Some(crop) = f.object("crop") {

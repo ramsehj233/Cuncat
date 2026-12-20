@@ -140,23 +140,38 @@ pub enum Blend {
     Multiply,
     /// Lightens: the inverse of multiplying the inverses.
     Screen,
-    /// The sum, clipped.
+    /// The sum, clipped (Linear Dodge / Add).
     Add,
     /// The brighter of the two, per channel.
     Lighten,
     /// The darker of the two, per channel.
     Darken,
+    /// Contrasts by multiplying shadows and screening highlights of the ground.
+    Overlay,
+    /// Strong contrast controlled by the top layer (Multiply darks, Screen lights).
+    HardLight,
+    /// Gentle contrast modulation controlled by the top layer (W3C Soft Light).
+    SoftLight,
+    /// Brightens the ground strongly to reflect the layer (Color Dodge).
+    ColorDodge,
+    /// Darkens the ground strongly to reflect the layer (Color Burn).
+    ColorBurn,
 }
 
 impl Blend {
     /// Every mode, in menu order.
-    pub const ALL: [Blend; 6] = [
+    pub const ALL: [Blend; 11] = [
         Blend::Normal,
         Blend::Multiply,
         Blend::Screen,
         Blend::Add,
         Blend::Lighten,
         Blend::Darken,
+        Blend::Overlay,
+        Blend::HardLight,
+        Blend::SoftLight,
+        Blend::ColorDodge,
+        Blend::ColorBurn,
     ];
 
     /// The mode's name in a document: "normal", "multiply", ...
@@ -168,15 +183,29 @@ impl Blend {
             Blend::Add => "add",
             Blend::Lighten => "lighten",
             Blend::Darken => "darken",
+            Blend::Overlay => "overlay",
+            Blend::HardLight => "hard-light",
+            Blend::SoftLight => "soft-light",
+            Blend::ColorDodge => "color-dodge",
+            Blend::ColorBurn => "color-burn",
         }
     }
 
     /// The mode a document names, Normal for anything unknown.
     pub fn parse(name: &str) -> Blend {
-        Blend::ALL
-            .into_iter()
-            .find(|mode| mode.name() == name.trim())
-            .unwrap_or_default()
+        match name.trim() {
+            "multiply" => Blend::Multiply,
+            "screen" | "filter" => Blend::Screen,
+            "add" | "linear-dodge" | "linearDodge" => Blend::Add,
+            "lighten" => Blend::Lighten,
+            "darken" => Blend::Darken,
+            "overlay" => Blend::Overlay,
+            "hard-light" | "hardLight" | "hard_light" => Blend::HardLight,
+            "soft-light" | "softLight" | "soft_light" => Blend::SoftLight,
+            "color-dodge" | "colorDodge" | "color_dodge" => Blend::ColorDodge,
+            "color-burn" | "colorBurn" | "color_burn" => Blend::ColorBurn,
+            _ => Blend::Normal,
+        }
     }
 }
 

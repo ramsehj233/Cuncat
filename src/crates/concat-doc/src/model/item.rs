@@ -373,14 +373,24 @@ pub enum Blend {
     Normal,
     /// Multiplied.
     Multiply,
-    /// Screened.
+    /// Screened (CapCut Filter).
     Screen,
-    /// Added.
+    /// Added (Linear Dodge).
     Add,
     /// The lighter of the two.
     Lighten,
     /// The darker of the two.
     Darken,
+    /// Contrasted over the ground (Overlay).
+    Overlay,
+    /// Strong contrast from the top layer (Hard Light).
+    HardLight,
+    /// Gentle contrast from the top layer (Soft Light).
+    SoftLight,
+    /// Brightened by dividing the inverse (Color Dodge).
+    ColorDodge,
+    /// Darkened by burning into the ground (Color Burn).
+    ColorBurn,
     /// A blend this build does not know.
     Unknown(Raw),
 }

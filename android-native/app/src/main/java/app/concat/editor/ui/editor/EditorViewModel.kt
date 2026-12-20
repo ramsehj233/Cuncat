@@ -34,7 +34,9 @@ import app.concat.editor.api.wasCancelled
 import app.concat.editor.concat
 import app.concat.editor.engine.PreviewBridge
 import app.concat.editor.export.ExportChoice
+import app.concat.editor.ui.ExportedBundleState
 import app.concat.editor.ui.settings.AutoSavePrefs
+import app.concat.editor.ui.stageContentUrisForBundle
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
@@ -102,7 +104,7 @@ data class EditorUi(
     /** True while Color Match CPU analysis or `.cuncat` bundling is running. */
     val colorBusy: Boolean = false,
     /** Staged `.cuncat` project bundle ready to save via SAF or share. */
-    val exportedBundle: Pair<File, String>? = null,
+    val exportedBundle: ExportedBundleState? = null,
 )
 
 /**
@@ -1015,6 +1017,13 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         } else {
             change(t(R.string.common_opacity)) { apply(Commands.updateClip(clip.id, JSONObject().put("opacity", clamped))) }
         }
+    }
+
+    /** Sets the selected clip's CapCut-style Splice / Blend mode. */
+    fun setBlend(mode: String) {
+        val clip = selectedClip() ?: return
+        if (clip.blend == mode) return
+        change(t(R.string.splice_title)) { apply(Commands.updateClip(clip.id, JSONObject().put("blend", mode))) }
     }
 
     fun setFades(fadeIn: Double, fadeOut: Double) {
@@ -1957,24 +1966,33 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     fun exportProjectBundle() {
         viewModelScope.launch {
             _ui.update { it.copy(colorBusy = true) }
+            val context = getApplication<Application>()
+            var stagedCache: File? = null
             try {
                 withContext(Dispatchers.IO) {
                     saveMutex.withLock {
                         api.save(path)
                         writeCard(withThumbnail = true)
                     }
+                    stagedCache = stageContentUrisForBundle(context, File(path))
                 }
                 val projectName = _ui.value.view?.name?.trim()?.ifEmpty { "project" } ?: "project"
                 val safeName = projectName.replace(Regex("[^A-Za-z0-9 _.-]"), "_")
-                val dir = File(getApplication<Application>().cacheDir, "bundles").apply { mkdirs() }
+                val dir = File(context.cacheDir, "bundles").apply { mkdirs() }
                 val outFile = File(dir, "$safeName.cuncat")
-                api.exportProjectBundle(path, outFile.absolutePath)
+                val report = api.exportProjectBundle(path, outFile.absolutePath)
                 _ui.update {
                     it.copy(
                         colorBusy = false,
                         saveState = SaveState.Saved,
                         lastSavedAt = System.currentTimeMillis(),
-                        exportedBundle = outFile to "$safeName.cuncat",
+                        exportedBundle = ExportedBundleState(
+                            file = outFile,
+                            fileName = "$safeName.cuncat",
+                            filesCount = report.files,
+                            bytes = report.bytes,
+                            missing = report.missing,
+                        ),
                     )
                 }
             } catch (error: CancellationException) {
@@ -1983,6 +2001,10 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             } catch (error: Exception) {
                 _ui.update { it.copy(colorBusy = false) }
                 say(error.message ?: t(R.string.bundle_exportFailed))
+            } finally {
+                stagedCache?.let { cache ->
+                    withContext(NonCancellable + Dispatchers.IO) { cache.deleteRecursively() }
+                }
             }
         }
     }

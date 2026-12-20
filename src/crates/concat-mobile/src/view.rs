@@ -282,6 +282,11 @@ fn clip(document: &Model, id: ItemId, item: &Item) -> Value {
             Blend::Add => "add",
             Blend::Lighten => "lighten",
             Blend::Darken => "darken",
+            Blend::Overlay => "overlay",
+            Blend::HardLight => "hard-light",
+            Blend::SoftLight => "soft-light",
+            Blend::ColorDodge => "color-dodge",
+            Blend::ColorBurn => "color-burn",
             _ => "normal",
         }),
     );

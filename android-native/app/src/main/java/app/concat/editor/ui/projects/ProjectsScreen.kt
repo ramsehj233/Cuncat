@@ -76,11 +76,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.concat.editor.api.ProjectInfo
 import app.concat.editor.concat
+import app.concat.editor.ui.ExportedBundleState
 import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.components.IconAction
 import app.concat.editor.ui.icons.ConcatIcons
 import app.concat.editor.ui.secondsLabel
+import app.concat.editor.ui.stageContentUrisForBundle
 import app.concat.editor.ui.theme.ConcatColors
 import app.concat.editor.ui.theme.ConcatType
 import app.concat.editor.ui.theme.Radii
@@ -99,13 +101,6 @@ import org.json.JSONObject
 
 /** One project's card: its recents entry, its frame and its length when the editor left them, and what its folder takes on the phone. */
 data class ProjectCard(val info: ProjectInfo, val thumbnail: ImageBitmap?, val duration: Double?, val bytes: Long)
-
-data class ExportedBundleState(
-    val file: File,
-    val fileName: String,
-    val filesCount: Int,
-    val bytes: Long,
-)
 
 data class ProjectsUi(
     val projects: List<ProjectCard> = emptyList(),
@@ -267,11 +262,15 @@ class ProjectsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val context = getApplication<Application>()
             _ui.update { it.copy(bundleBusy = context.getString(R.string.bundle_exporting)) }
+            var stagedCache: File? = null
             try {
                 val safeName = project.name.trim().ifEmpty { "project" }
                     .replace(Regex("[^A-Za-z0-9 _.-]"), "_")
                 val dir = File(context.cacheDir, "bundles").apply { mkdirs() }
                 val outFile = File(dir, "$safeName.cuncat")
+                stagedCache = withContext(Dispatchers.IO) {
+                    stageContentUrisForBundle(context, File(project.path))
+                }
                 val report = app.api.exportProjectBundle(project.path, outFile.absolutePath)
                 _ui.update {
                     it.copy(
@@ -281,6 +280,7 @@ class ProjectsViewModel(application: Application) : AndroidViewModel(application
                             fileName = "$safeName.cuncat",
                             filesCount = report.files,
                             bytes = report.bytes,
+                            missing = report.missing,
                         ),
                     )
                 }
@@ -290,6 +290,10 @@ class ProjectsViewModel(application: Application) : AndroidViewModel(application
                         bundleBusy = null,
                         message = error.message ?: context.getString(R.string.bundle_exportFailed),
                     )
+                }
+            } finally {
+                stagedCache?.let { cache ->
+                    withContext(Dispatchers.IO) { cache.deleteRecursively() }
                 }
             }
         }
@@ -554,11 +558,21 @@ fun ProjectsScreen(
             containerColor = ConcatColors.launchRaised,
             title = { Text(stringResource(R.string.bundle_readyTitle), style = ConcatType.title, color = ConcatColors.fg) },
             text = {
-                Text(
-                    stringResource(R.string.bundle_readyBody, bundle.fileName, bundle.filesCount, sizeText),
-                    style = ConcatType.body,
-                    color = ConcatColors.fgMuted,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text(
+                        stringResource(R.string.bundle_readyBody, bundle.fileName, bundle.filesCount, sizeText),
+                        style = ConcatType.body,
+                        color = ConcatColors.fgMuted,
+                    )
+                    if (bundle.missing.isNotEmpty()) {
+                        val previewMissing = bundle.missing.take(3).joinToString("\n") { "• $it" }
+                        Text(
+                            stringResource(R.string.bundle_missingWarning, bundle.missing.size) + "\n$previewMissing",
+                            style = ConcatType.caption,
+                            color = ConcatColors.warn,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { saveBundleLauncher.launch(bundle.fileName) }) {
