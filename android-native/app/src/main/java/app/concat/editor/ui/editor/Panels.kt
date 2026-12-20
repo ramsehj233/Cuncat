@@ -345,7 +345,7 @@ fun SplicePanel(
             label = stringResource(R.string.common_opacity),
             value = opacity,
             range = 0f..1f,
-            format = { "${(it * 100).toInt()}%" },
+            describe = { "${(it * 100).toInt()}%" },
             onChange = { opacity = it },
             onDone = { onOpacity(opacity.toDouble()) },
         )
