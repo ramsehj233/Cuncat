@@ -72,8 +72,20 @@
     "file": "BlackOpsOne-Regular.ttf"
   },
   {
+    "family": "Bodoni Moda",
+    "file": "BodoniModa-Bold.ttf"
+  },
+  {
     "family": "Boogaloo",
     "file": "Boogaloo-Regular.ttf"
+  },
+  {
+    "family": "Bowlby One SC",
+    "file": "BowlbyOneSC-Regular.ttf"
+  },
+  {
+    "family": "Bricolage Grotesque",
+    "file": "BricolageGrotesque-Bold.ttf"
   },
   {
     "family": "Bungee",
@@ -82,6 +94,10 @@
   {
     "family": "Bungee Hairline",
     "file": "BungeeHairline-Regular.ttf"
+  },
+  {
+    "family": "Bungee Shade",
+    "file": "BungeeShade-Regular.ttf"
   },
   {
     "family": "Carter One",
@@ -94,6 +110,10 @@
   {
     "family": "Caveat Brush",
     "file": "CaveatBrush-Regular.ttf"
+  },
+  {
+    "family": "Chakra Petch",
+    "file": "ChakraPetch-Bold.ttf"
   },
   {
     "family": "Cinzel",
@@ -116,6 +136,10 @@
     "file": "Cookie-Regular.ttf"
   },
   {
+    "family": "Cormorant Garamond",
+    "file": "CormorantGaramond-Bold.ttf"
+  },
+  {
     "family": "Courgette",
     "file": "Courgette-Regular.ttf"
   },
@@ -132,6 +156,10 @@
     "file": "DancingScript-Regular.ttf"
   },
   {
+    "family": "DM Sans",
+    "file": "DMSans-Bold.ttf"
+  },
+  {
     "family": "DM Serif Display",
     "file": "DMSerifDisplay-Regular.ttf"
   },
@@ -140,8 +168,16 @@
     "file": "EmilysCandy-Regular.ttf"
   },
   {
+    "family": "Figtree",
+    "file": "Figtree-Bold.ttf"
+  },
+  {
     "family": "Fjalla One",
     "file": "FjallaOne-Regular.ttf"
+  },
+  {
+    "family": "Fraunces",
+    "file": "Fraunces-Bold.ttf"
   },
   {
     "family": "Frijole",
@@ -180,12 +216,20 @@
     "file": "IndieFlower-Regular.ttf"
   },
   {
+    "family": "Instrument Serif",
+    "file": "InstrumentSerif-Regular.ttf"
+  },
+  {
     "family": "Inter",
     "file": "Inter-Regular.ttf"
   },
   {
     "family": "JetBrains Mono",
     "file": "JetBrainsMono-Regular.ttf"
+  },
+  {
+    "family": "Jost",
+    "file": "Jost-Bold.ttf"
   },
   {
     "family": "Kalam",
@@ -206,6 +250,10 @@
   {
     "family": "Lato",
     "file": "Lato-Regular.ttf"
+  },
+  {
+    "family": "Lexend",
+    "file": "Lexend-Bold.ttf"
   },
   {
     "family": "Libre Baskerville",
@@ -230,6 +278,10 @@
   {
     "family": "Luckiest Guy",
     "file": "LuckiestGuy-Regular.ttf"
+  },
+  {
+    "family": "Manrope",
+    "file": "Manrope-Bold.ttf"
   },
   {
     "family": "Marck Script",
@@ -304,6 +356,14 @@
     "file": "PlayfairDisplay-Regular.ttf"
   },
   {
+    "family": "Playfair Display SC",
+    "file": "PlayfairDisplaySC-Bold.ttf"
+  },
+  {
+    "family": "Plus Jakarta Sans",
+    "file": "PlusJakartaSans-Bold.ttf"
+  },
+  {
     "family": "Poiret One",
     "file": "PoiretOne-Regular.ttf"
   },
@@ -376,6 +436,10 @@
     "file": "Silkscreen-Regular.ttf"
   },
   {
+    "family": "Sora",
+    "file": "Sora-Bold.ttf"
+  },
+  {
     "family": "Space Grotesk",
     "file": "SpaceGrotesk-Regular.ttf"
   },
@@ -400,6 +464,10 @@
     "file": "Syne-Regular.ttf"
   },
   {
+    "family": "Teko",
+    "file": "Teko-Bold.ttf"
+  },
+  {
     "family": "Titan One",
     "file": "TitanOne-Regular.ttf"
   },
@@ -416,8 +484,16 @@
     "file": "Ultra-Regular.ttf"
   },
   {
+    "family": "Unbounded",
+    "file": "Unbounded-Bold.ttf"
+  },
+  {
     "family": "UnifrakturMaguntia",
     "file": "UnifrakturMaguntia-Regular.ttf"
+  },
+  {
+    "family": "Urbanist",
+    "file": "Urbanist-Bold.ttf"
   },
   {
     "family": "VT323",
@@ -434,6 +510,10 @@
   {
     "family": "Yeseva One",
     "file": "YesevaOne-Regular.ttf"
+  },
+  {
+    "family": "Young Serif",
+    "file": "YoungSerif-Regular.ttf"
   },
   {
     "family": "Zen Tokyo Zoo",

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -41,6 +43,7 @@ import app.concat.editor.ui.components.PanelLabel
 import app.concat.editor.ui.components.ToolPanel
 import app.concat.editor.ui.components.ValueSlider
 import app.concat.editor.ui.theme.ConcatColors
+import app.concat.editor.ui.theme.ConcatType
 import app.concat.editor.ui.theme.Radii
 import app.concat.editor.ui.theme.Spacing
 import kotlin.math.abs
@@ -391,6 +394,7 @@ private val CHROMA_PRESETS: List<Pair<Double, Color>> = listOf(
 fun CutoutPanel(
     clip: Clip,
     progress: Pair<Boolean, Float>?,
+    cancelling: Boolean = false,
     onCutout: (JSONObject?) -> Unit,
     onCancelCutout: () -> Unit,
     onChromaKey: (enabled: Boolean, color: Double, strength: Double, shadows: Double, feather: Double, spill: Double) -> Unit,
@@ -459,20 +463,50 @@ fun CutoutPanel(
             1 -> {
                 if (progress != null) {
                     val (fetching, fraction) = progress
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        PanelLabel(
-                            stringResource(
-                                if (fetching) R.string.clipInspector_fetchingTheModel else R.string.clipInspector_findingTheSubject,
-                                (fraction * 100).roundToInt(),
-                            ),
+                    val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ConcatColors.raised)
+                            .border(1.dp, ConcatColors.line, RoundedCornerShape(10.dp))
+                            .padding(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            PanelLabel(
+                                if (cancelling) {
+                                    stringResource(R.string.common_cancel) + "…"
+                                } else {
+                                    stringResource(
+                                        if (fetching) R.string.clipInspector_fetchingTheModel else R.string.clipInspector_findingTheSubject,
+                                        pct,
+                                    )
+                                },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("$pct%", style = ConcatType.caption, color = ConcatColors.accent)
+                        }
+                        if (fraction <= 0.005f && !cancelling) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = ConcatColors.accent,
+                                trackColor = ConcatColors.well,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { fraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = ConcatColors.accent,
+                                trackColor = ConcatColors.well,
+                            )
+                        }
+                        GhostButton(
+                            stringResource(R.string.common_cancel),
+                            onCancelCutout,
+                            enabled = !cancelling,
+                            height = 34.dp,
                         )
-                        LinearProgressIndicator(
-                            progress = { fraction.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                            color = ConcatColors.accent,
-                            trackColor = ConcatColors.raised,
-                        )
-                        GhostButton(stringResource(R.string.common_cancel), onCancelCutout, height = 34.dp)
                     }
                 } else {
                     PanelLabel(stringResource(R.string.phoneClipLook_cutoutReady))

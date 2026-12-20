@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.velvet-bloom"
+name = "Velvet Bloom"
+kind = "effect"
+category = "Light"
+order = 31
+intensity = "amount"
+description = "Dreamy cinema mist diffusion bloom amplifying highlights around the light source."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 75
+animate = true
+
+[[param]]
+key = "light_x"
+label = "Light X"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 50
+animate = true
+
+[[param]]
+key = "light_y"
+label = "Light Y"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 35
+animate = true
+
+[[param]]
+key = "angle"
+label = "Light Direction"
+unit = "°"
+min = 0
+max = 360
+step = 1
+default = 0
+animate = true
+
+[[param]]
+key = "spread"
+label = "Spread"
+unit = "%"
+min = 10
+max = 100
+step = 1
+default = 70
+animate = true
+
+[[param]]
+key = "warmth"
+label = "Warmth"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 66
+
+[wgsl]
+entry = "effect.wgsl"

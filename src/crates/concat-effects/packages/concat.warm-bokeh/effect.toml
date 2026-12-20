@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.warm-bokeh"
+name = "Warm Bokeh Light"
+kind = "effect"
+category = "Light"
+order = 15
+intensity = "amount"
+description = "Dreamy floating out-of-focus bokeh orbs drifting gently along the chosen light angle."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 75
+animate = true
+
+[[param]]
+key = "light_x"
+label = "Light X"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 50
+animate = true
+
+[[param]]
+key = "light_y"
+label = "Light Y"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 35
+animate = true
+
+[[param]]
+key = "angle"
+label = "Light Direction"
+unit = "°"
+min = 0
+max = 360
+step = 1
+default = 30
+animate = true
+
+[[param]]
+key = "spread"
+label = "Spread"
+unit = "%"
+min = 10
+max = 100
+step = 1
+default = 70
+animate = true
+
+[[param]]
+key = "warmth"
+label = "Warmth"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 78
+
+[wgsl]
+entry = "effect.wgsl"

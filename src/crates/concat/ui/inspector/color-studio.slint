@@ -1,0 +1,978 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { Param, ParamFormat, SwitchRow } from "controls.slint";
+import {
+    ColorWheel,
+    CurveData,
+    CurveEditor,
+    WheelData,
+} from "grading.slint";
+
+/// Complete Desktop Color Studio grading values published from Rust.
+export struct ColorStudioState {
+    // Basic Correction (12 Lumetri knobs)
+    temperature: float,
+    tint: float,
+    exposure: float,
+    contrast: float,
+    highlights: float,
+    shadows: float,
+    whites: float,
+    blacks: float,
+    saturation: float,
+    vibrance: float,
+    clarity: float,
+    dehaze: float,
+
+    // Active HSL band (0..7) values
+    hsl-band: int,
+    hsl-hue: float,
+    hsl-sat: float,
+    hsl-luma: float,
+
+    // Creative & Finishing
+    faded-film: float,
+    sharpen: float,
+    vignette-amount: float,
+    vignette-feather: float,
+    film-grain: float,
+    lut-name: string,
+    lut-strength: float,
+
+    // Color Match & Split Compare
+    ref-name: string,
+    match-strength: float,
+    skin-protect: bool,
+    split-compare: float,
+    busy: bool,
+}
+
+/// CPU-computed RGB Histogram & Luma Waveform SVG paths (100x100 viewbox).
+export struct ColorScopesState {
+    shown: bool,
+    mode: int,
+    hist-r: string,
+    hist-g: string,
+    hist-b: string,
+    hist-luma: string,
+    waveform: string,
+}
+
+/// Global bridge between the Color Studio inspector panel and Rust `Studio`.
+export global ColorStudio {
+    in-out property <ColorStudioState> state: {
+        temperature: 6500,
+        vignette-feather: 50,
+        lut-strength: 100,
+        match-strength: 100,
+        skin-protect: true,
+    };
+    in-out property <[WheelData]> wheels;
+    in-out property <[CurveData]> curves;
+    in-out property <ColorScopesState> scopes;
+    in-out property <[string]> presets;
+
+    callback set-param(key: string, value: float);
+    callback set-wheel(which: int, x: float, y: float);
+    callback set-wheel-luma(which: int, luma: float);
+    callback set-skin-protect(on: bool);
+    callback pick-reference();
+    callback apply-match();
+    callback pick-lut();
+    callback clear-lut();
+    callback select-hsl(band: int);
+    callback reset-hsl(band: int);
+    callback curve-point(key: string, index: int, x: float, y: float);
+    callback curve-remove(key: string, index: int);
+    callback reset-curve(key: string);
+    callback toggle-scopes();
+    callback set-scope-mode(mode: int);
+    callback refresh-scopes();
+    callback save-preset(name: string);
+    callback apply-preset(name: string);
+    callback delete-preset(name: string);
+    callback reset-all();
+}
+
+component StudioTabChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 24px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-xs;
+    background: root.active ? Theme.accent-soft
+        : touch.has-hover ? Theme.field-hover
+        : Theme.field;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.line;
+
+    Text {
+        text: root.label;
+        color: root.active ? Theme.accent : Theme.fg-muted;
+        font-size: Theme.fs-xs;
+        font-weight: root.active ? Theme.weight-title : Theme.weight-body;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component HslSwatch inherits Rectangle {
+    in property <color> swatch;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 36px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-xs;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.field-hover : Theme.field;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.line;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: root.swatch;
+                border-width: 1px;
+                border-color: #ffffff50;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.fg-muted;
+            font-size: 9px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Professional Lumetri + DaVinci Resolve Color Grading & Color Match Studio.
+export component ColorStudioPanel inherits VerticalLayout {
+    property <int> tab: 0;
+    property <int> curve-tab: 0;
+    property <string> preset-draft;
+
+    property <bool> split-on: ColorStudio.state.split-compare >= 0.005
+        && ColorStudio.state.split-compare <= 0.995;
+
+    padding-top: 8px;
+    padding-bottom: 16px;
+    spacing: 8px;
+
+    // Top action strip: Scopes, Split B/A, Reset
+    HorizontalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: 6px;
+
+        Button {
+            label: I18n.t("colorStudio.scopes");
+            glyph: Glyph.meter;
+            primary: ColorStudio.scopes.shown;
+            clicked => { ColorStudio.toggle-scopes(); }
+        }
+
+        Button {
+            label: I18n.t("colorStudio.splitShort");
+            primary: root.split-on;
+            clicked => {
+                ColorStudio.set-param("split_compare", root.split-on ? 0.0 : 0.5);
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Button {
+            label: I18n.t("common.reset");
+            glyph: Glyph.reset;
+            ghost: true;
+            clicked => { ColorStudio.reset-all(); }
+        }
+    }
+
+    // Collapsible RGB Histogram / Luma Waveform Scopes
+    if ColorStudio.scopes.shown: VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: 4px;
+
+        Rectangle {
+            height: 92px;
+            border-radius: Theme.r-sm;
+            background: #0a0c10;
+            border-width: 1px;
+            border-color: Theme.line;
+            clip: true;
+
+            // Horizontal guide lines
+            for step in 3: Rectangle {
+                x: 0;
+                y: (step + 1) * parent.height / 4;
+                width: parent.width;
+                height: 1px;
+                background: #ffffff14;
+            }
+
+            if ColorStudio.scopes.mode == 0: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                fit: fill;
+                commands: ColorStudio.scopes.hist-luma;
+                fill: #ffffff20;
+                stroke: #ffffff55;
+                stroke-width: 1px;
+            }
+            if ColorStudio.scopes.mode == 0: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                fit: fill;
+                commands: ColorStudio.scopes.hist-r;
+                fill: #ff4d4d30;
+                stroke: #ff4d4d;
+                stroke-width: 1.2px;
+            }
+            if ColorStudio.scopes.mode == 0: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                fit: fill;
+                commands: ColorStudio.scopes.hist-g;
+                fill: #4de08030;
+                stroke: #4de080;
+                stroke-width: 1.2px;
+            }
+            if ColorStudio.scopes.mode == 0: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                fit: fill;
+                commands: ColorStudio.scopes.hist-b;
+                fill: #4da6ff30;
+                stroke: #4da6ff;
+                stroke-width: 1.2px;
+            }
+
+            if ColorStudio.scopes.mode == 1: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                fit: fill;
+                commands: ColorStudio.scopes.waveform;
+                fill: #38f2a680;
+                stroke: #38f2a6;
+                stroke-width: 1px;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+
+            StudioTabChip {
+                label: I18n.t("colorStudio.histogram");
+                active: ColorStudio.scopes.mode == 0;
+                clicked => { ColorStudio.set-scope-mode(0); }
+            }
+            StudioTabChip {
+                label: I18n.t("colorStudio.waveform");
+                active: ColorStudio.scopes.mode == 1;
+                clicked => { ColorStudio.set-scope-mode(1); }
+            }
+            Button {
+                label: "";
+                glyph: Glyph.reset;
+                square: true;
+                ghost: true;
+                clicked => { ColorStudio.refresh-scopes(); }
+            }
+        }
+    }
+
+    // 6-Tab Navigation (2 clean rows of 3 so labels never crush in a narrow inspector)
+    VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 4px;
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabMatch");
+                active: root.tab == 0;
+                clicked => { root.tab = 0; }
+            }
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabBasic");
+                active: root.tab == 1;
+                clicked => { root.tab = 1; }
+            }
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabWheels");
+                active: root.tab == 2;
+                clicked => { root.tab = 2; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabCurves");
+                active: root.tab == 3;
+                clicked => { root.tab = 3; }
+            }
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabHsl");
+                active: root.tab == 4;
+                clicked => { root.tab = 4; }
+            }
+            StudioTabChip {
+                label: I18n.t("colorStudio.tabCreative");
+                active: root.tab == 5;
+                clicked => { root.tab = 5; }
+            }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.line; }
+
+    // ── Tab 0: Color Match ───────────────────────────────────────────────
+    if root.tab == 0: VerticalLayout {
+        spacing: 8px;
+
+        VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 6px;
+
+            Rectangle {
+                height: 36px;
+                border-radius: Theme.r-sm;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: Theme.line;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+
+                    Icon {
+                        glyph: Glyph.image;
+                        size: 14px;
+                        tint: Theme.fg-muted;
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: ColorStudio.state.ref-name != ""
+                            ? ColorStudio.state.ref-name
+                            : I18n.t("colorStudio.noReference");
+                        color: ColorStudio.state.ref-name != "" ? Theme.fg : Theme.fg-dim;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Button {
+                    label: I18n.t("colorStudio.pickRef");
+                    glyph: Glyph.image;
+                    block: true;
+                    enabled: !ColorStudio.state.busy;
+                    clicked => { ColorStudio.pick-reference(); }
+                }
+
+                Button {
+                    label: ColorStudio.state.busy
+                        ? I18n.t("colorStudio.matching")
+                        : I18n.t("colorStudio.applyMatch");
+                    glyph: Glyph.pipette;
+                    primary: true;
+                    block: true;
+                    enabled: !ColorStudio.state.busy && ColorStudio.state.ref-name != "";
+                    clicked => { ColorStudio.apply-match(); }
+                }
+            }
+        }
+
+        Param {
+            label: I18n.t("colorStudio.matchStrength");
+            value: ColorStudio.state.match-strength;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 100;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("match_strength", v / 100.0); }
+        }
+
+        SwitchRow {
+            label: I18n.t("colorStudio.skinProtect");
+            checked: ColorStudio.state.skin-protect;
+            toggled(on) => { ColorStudio.set-skin-protect(on); }
+        }
+
+        SwitchRow {
+            label: I18n.t("colorStudio.splitCompare");
+            checked: root.split-on;
+            toggled(on) => { ColorStudio.set-param("split_compare", on ? 0.5 : 0.0); }
+        }
+
+        if root.split-on: Param {
+            label: I18n.t("colorStudio.splitPosition");
+            value: ColorStudio.state.split-compare * 100;
+            minimum: 5;
+            maximum: 95;
+            step: 1;
+            default-value: 50;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("split_compare", v / 100.0); }
+        }
+    }
+
+    // ── Tab 1: Basic Correction (12 Lumetri Controls) ────────────────────
+    if root.tab == 1: VerticalLayout {
+        spacing: 4px;
+
+        Param {
+            label: I18n.t("colorStudio.temperature");
+            value: ColorStudio.state.temperature;
+            minimum: 2000;
+            maximum: 11000;
+            step: 50;
+            default-value: 6500;
+            fmt: ParamFormat.kelvin;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("temperature", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.tint");
+            value: ColorStudio.state.tint;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("tint", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.exposure");
+            value: ColorStudio.state.exposure;
+            minimum: -3;
+            maximum: 3;
+            step: 0.05;
+            default-value: 0;
+            fmt: ParamFormat.stops;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("exposure", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.contrast");
+            value: ColorStudio.state.contrast;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("contrast", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.highlights");
+            value: ColorStudio.state.highlights;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("highlights", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.shadows");
+            value: ColorStudio.state.shadows;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("shadows", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.whites");
+            value: ColorStudio.state.whites;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("whites", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.blacks");
+            value: ColorStudio.state.blacks;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("blacks", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.saturation");
+            value: ColorStudio.state.saturation;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("saturation", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.vibrance");
+            value: ColorStudio.state.vibrance;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("vibrance", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.clarity");
+            value: ColorStudio.state.clarity;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("clarity", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.dehaze");
+            value: ColorStudio.state.dehaze;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("dehaze", v); }
+        }
+    }
+
+    // ── Tab 2: 4 Color Wheels (Lift, Gamma, Gain, Offset) ────────────────
+    if root.tab == 2 && ColorStudio.wheels.length >= 4: VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            ColorWheel {
+                data: ColorStudio.wheels[0];
+                moved(x, y) => { ColorStudio.set-wheel(0, x, y); }
+                master-changed(v) => { ColorStudio.set-wheel-luma(0, v); }
+            }
+            ColorWheel {
+                data: ColorStudio.wheels[1];
+                moved(x, y) => { ColorStudio.set-wheel(1, x, y); }
+                master-changed(v) => { ColorStudio.set-wheel-luma(1, v); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            ColorWheel {
+                data: ColorStudio.wheels[2];
+                moved(x, y) => { ColorStudio.set-wheel(2, x, y); }
+                master-changed(v) => { ColorStudio.set-wheel-luma(2, v); }
+            }
+            ColorWheel {
+                data: ColorStudio.wheels[3];
+                moved(x, y) => { ColorStudio.set-wheel(3, x, y); }
+                master-changed(v) => { ColorStudio.set-wheel-luma(3, v); }
+            }
+        }
+    }
+
+    // ── Tab 3: Interactive RGB & Hue Curves ──────────────────────────────
+    if root.tab == 3 && ColorStudio.curves.length > 0: VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: 8px;
+
+        CurveEditor {
+            curves: ColorStudio.curves;
+            current <=> root.curve-tab;
+            point(key, index, x, y) => { ColorStudio.curve-point(key, index, x, y); }
+            remove(key, index) => { ColorStudio.curve-remove(key, index); }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                label: I18n.t("colorStudio.resetCurve");
+                glyph: Glyph.reset;
+                ghost: true;
+                clicked => {
+                    ColorStudio.reset-curve(
+                        ColorStudio.curves[Math.min(root.curve-tab, ColorStudio.curves.length - 1)].key
+                    );
+                }
+            }
+        }
+    }
+
+    // ── Tab 4: 8-Channel HSL Secondary / Color Mixer ─────────────────────
+    if root.tab == 4: VerticalLayout {
+        spacing: 8px;
+
+        VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 4px;
+                HslSwatch { swatch: #e53935; label: I18n.t("colorStudio.hslRed"); active: ColorStudio.state.hsl-band == 0; clicked => { ColorStudio.select-hsl(0); } }
+                HslSwatch { swatch: #fb8c00; label: I18n.t("colorStudio.hslOrange"); active: ColorStudio.state.hsl-band == 1; clicked => { ColorStudio.select-hsl(1); } }
+                HslSwatch { swatch: #fdd835; label: I18n.t("colorStudio.hslYellow"); active: ColorStudio.state.hsl-band == 2; clicked => { ColorStudio.select-hsl(2); } }
+                HslSwatch { swatch: #43a047; label: I18n.t("colorStudio.hslGreen"); active: ColorStudio.state.hsl-band == 3; clicked => { ColorStudio.select-hsl(3); } }
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                HslSwatch { swatch: #00acc1; label: I18n.t("colorStudio.hslAqua"); active: ColorStudio.state.hsl-band == 4; clicked => { ColorStudio.select-hsl(4); } }
+                HslSwatch { swatch: #1e88e5; label: I18n.t("colorStudio.hslBlue"); active: ColorStudio.state.hsl-band == 5; clicked => { ColorStudio.select-hsl(5); } }
+                HslSwatch { swatch: #8e24aa; label: I18n.t("colorStudio.hslPurple"); active: ColorStudio.state.hsl-band == 6; clicked => { ColorStudio.select-hsl(6); } }
+                HslSwatch { swatch: #d81b60; label: I18n.t("colorStudio.hslMagenta"); active: ColorStudio.state.hsl-band == 7; clicked => { ColorStudio.select-hsl(7); } }
+            }
+        }
+
+        Param {
+            label: I18n.t("colorStudio.hslHue");
+            value: ColorStudio.state.hsl-hue;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("hsl_active_h", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.hslSat");
+            value: ColorStudio.state.hsl-sat;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("hsl_active_s", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.hslLuma");
+            value: ColorStudio.state.hsl-luma;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("hsl_active_l", v); }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            alignment: end;
+
+            Button {
+                label: I18n.t("colorStudio.resetChannel");
+                glyph: Glyph.reset;
+                ghost: true;
+                clicked => { ColorStudio.reset-hsl(ColorStudio.state.hsl-band); }
+            }
+        }
+    }
+
+    // ── Tab 5: Creative, .cube LUT & Presets ─────────────────────────────
+    if root.tab == 5: VerticalLayout {
+        spacing: 6px;
+
+        Param {
+            label: I18n.t("colorStudio.fadedFilm");
+            value: ColorStudio.state.faded-film;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("faded_film", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.sharpen");
+            value: ColorStudio.state.sharpen;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("sharpen", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.vignetteAmount");
+            value: ColorStudio.state.vignette-amount;
+            minimum: -100;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.plain;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("vignette_amount", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.vignetteFeather");
+            value: ColorStudio.state.vignette-feather;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 50;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("vignette_feather", v); }
+        }
+        Param {
+            label: I18n.t("colorStudio.filmGrain");
+            value: ColorStudio.state.film-grain;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 0;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("film_grain", v); }
+        }
+
+        // .cube 3D LUT picker
+        VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 4px;
+
+            Text {
+                text: I18n.t("colorStudio.lutCube");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-xs;
+                font-weight: Theme.weight-title;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.line;
+
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: ColorStudio.state.lut-name != ""
+                            ? ColorStudio.state.lut-name
+                            : I18n.t("colorStudio.noLut");
+                        color: ColorStudio.state.lut-name != "" ? Theme.fg : Theme.fg-dim;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Button {
+                    label: I18n.t("colorStudio.pickLut");
+                    clicked => { ColorStudio.pick-lut(); }
+                }
+
+                if ColorStudio.state.lut-name != "": Button {
+                    label: "";
+                    glyph: Glyph.trash;
+                    square: true;
+                    danger: true;
+                    clicked => { ColorStudio.clear-lut(); }
+                }
+            }
+        }
+
+        if ColorStudio.state.lut-name != "": Param {
+            label: I18n.t("colorStudio.lutStrength");
+            value: ColorStudio.state.lut-strength;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 100;
+            fmt: ParamFormat.percent;
+            rail: true;
+            changed(v) => { ColorStudio.set-param("lut_strength", v); }
+        }
+
+        Rectangle { height: 1px; background: Theme.line; }
+
+        // Named Presets
+        VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 6px;
+
+            Text {
+                text: I18n.t("colorStudio.presets");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-xs;
+                font-weight: Theme.weight-title;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: Theme.line;
+
+                    TextInput {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 16px;
+                        height: self.preferred-height;
+                        text <=> root.preset-draft;
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        single-line: true;
+                        accepted => {
+                            if (root.preset-draft != "") {
+                                ColorStudio.save-preset(root.preset-draft);
+                                root.preset-draft = "";
+                            }
+                        }
+                    }
+
+                    if root.preset-draft == "": Text {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 16px;
+                        text: I18n.t("colorStudio.presetName");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs;
+                        overflow: elide;
+                    }
+                }
+
+                Button {
+                    label: I18n.t("studio.save");
+                    glyph: Glyph.check;
+                    primary: true;
+                    enabled: root.preset-draft != "";
+                    clicked => {
+                        ColorStudio.save-preset(root.preset-draft);
+                        root.preset-draft = "";
+                    }
+                }
+            }
+
+            for preset-name in ColorStudio.presets: Rectangle {
+                height: 28px;
+                border-radius: Theme.r-sm;
+                background: p-touch.has-hover ? Theme.field-hover : Theme.field;
+                border-width: 1px;
+                border-color: Theme.line;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 4px;
+                    spacing: 4px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: preset-name;
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        p-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { ColorStudio.apply-preset(preset-name); }
+                        }
+                    }
+
+                    Button {
+                        label: "";
+                        glyph: Glyph.close;
+                        square: true;
+                        ghost: true;
+                        clicked => { ColorStudio.delete-preset(preset-name); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,12 +4,14 @@
 package app.concat.editor.ui.editor
 
 import android.app.Application
+import android.content.Intent
 import androidx.compose.ui.res.stringResource
 import app.concat.editor.R
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
@@ -47,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -95,6 +98,7 @@ import app.concat.editor.concat
 import app.concat.editor.ui.components.AccentButton
 import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.ConcatIcon
+import app.concat.editor.ui.components.GhostButton
 import app.concat.editor.ui.components.IconAction
 import app.concat.editor.ui.components.ToolButton
 import app.concat.editor.ui.icons.ConcatIcons
@@ -113,10 +117,10 @@ import org.json.JSONObject
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.TextEdit)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -217,6 +221,18 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     val pickReplacementSound = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         model.replace(uri)
     }
+    val pickColorRef = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        model.importColorReference(uri)
+    }
+    val pickCubeLut = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        model.importCubeLut(uri)
+    }
+    val saveEditorBundle = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destUri ->
+        val staged = ui.exportedBundle
+        if (destUri != null && staged != null) {
+            model.saveExportedBundleToUri(staged.first, destUri)
+        }
+    }
     fun addMedia() = pickVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
 
     val view = ui.view
@@ -281,6 +297,60 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                     Box(Modifier.size(w, h).background(Color.Black)) {
                         PreviewSurface(model, Modifier.fillMaxSize())
                         if (ui.previewSlower) SlowerPreviewNote(Modifier.align(Alignment.BottomCenter))
+                        ui.cuttingOut?.let { (fetching, fraction) ->
+                            val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+                            Row(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.82f))
+                                    .border(1.dp, ConcatColors.line, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        if (ui.cutoutCancelling) {
+                                            stringResource(R.string.common_cancel) + "…"
+                                        } else {
+                                            stringResource(
+                                                if (fetching) R.string.clipInspector_fetchingTheModel else R.string.clipInspector_findingTheSubject,
+                                                pct,
+                                            )
+                                        },
+                                        style = ConcatType.caption,
+                                        color = ConcatColors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (fraction <= 0.005f && !ui.cutoutCancelling) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                            color = ConcatColors.accent,
+                                            trackColor = ConcatColors.raised,
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { fraction.coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                            color = ConcatColors.accent,
+                                            trackColor = ConcatColors.raised,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    stringResource(R.string.common_cancel),
+                                    style = ConcatType.caption,
+                                    color = if (ui.cutoutCancelling) ConcatColors.muted else ConcatColors.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = !ui.cutoutCancelling) { model.cancelCutout() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                         PreviewOverlay(
                             view = view,
                             position = ui.position,
@@ -301,6 +371,33 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 model.setLook(R.string.mask_title, JSONObject().put("masks", masks))
                             },
                         )
+                        if (panel == Panel.Effects && selected != null) {
+                            val lightIdx = selected.videoEffects.indexOfLast { it.enabled && it.id in DIRECTIONAL_LIGHT_IDS }
+                            if (lightIdx >= 0) {
+                                val lightLink = selected.videoEffects[lightIdx]
+                                val isLegacyFlare = lightLink.id == "concat.lens-flare"
+                                val xKey = if (isLegacyFlare) "x" else "light_x"
+                                val yKey = if (isLegacyFlare) "y" else "light_y"
+                                LightDirectionOverlay(
+                                    xPercent = lightLink.params[xKey] ?: 50.0,
+                                    yPercent = lightLink.params[yKey] ?: 25.0,
+                                    angleDeg = lightLink.params["angle"] ?: 90.0,
+                                    hasAngle = !isLegacyFlare,
+                                    onCommit = { lx, ly, ang ->
+                                        model.setLightSource(selected.id, lightIdx, xKey, yKey, lx, ly, if (isLegacyFlare) null else ang)
+                                    },
+                                )
+                            }
+                        }
+                        if (panel == Panel.ColorStudio && selected != null && ui.colorGrade.splitCompare in 0.005..0.995) {
+                            SplitCompareOverlay(
+                                splitPosition = ui.colorGrade.splitCompare.toFloat(),
+                                onChange = {},
+                                onCommit = { pos ->
+                                    model.updateColorGrade(ui.colorGrade.copy(splitCompare = pos.toDouble()))
+                                },
+                            )
+                        }
                         inlineEdit?.let { id ->
                             view.clip(id)?.let { clip ->
                                 InlineTextEditor(clip, w, h, onDone = { content ->
@@ -374,13 +471,13 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                             val close = { panel = null }
                             when (shownPanel) {
                                 Panel.Speed -> selected?.let { SpeedPanel(it, model::setSpeed, close) }
-                                Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, model::setAudioProcessor, close) }
+                                Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, model::detachAudio, model::setAudioProcessor, close) }
                                 Panel.Opacity -> selected?.let { OpacityPanel(it, model::setOpacity, close) }
                                 Panel.Fade -> selected?.let { FadePanel(it, model::setFades, close) }
                                 Panel.Crop -> selected?.let { CropPanel(it, { patch -> model.setLook(R.string.clipInspector_crop, patch) }, close) }
                                 Panel.Mask -> selected?.let { MaskPanel(it, { patch -> model.setLook(R.string.mask_title, patch) }, close) }
                                 Panel.Stabilize -> selected?.let { StabilizePanel(it, ui.stabilizing, model::setStabilize, model::cancelStabilize, close) }
-                                Panel.Cutout -> selected?.let { CutoutPanel(it, ui.cuttingOut, model::setCutout, model::cancelCutout, model::setChromaKey, close) }
+                                Panel.Cutout -> selected?.let { CutoutPanel(it, ui.cuttingOut, ui.cutoutCancelling, model::setCutout, model::cancelCutout, model::setChromaKey, close) }
                                 Panel.Animation -> selected?.let { AnimationPanel(it, { patch -> model.setLook(R.string.phoneClipLook_animation, patch) }, close) }
                                 Panel.Keyframe -> selected?.takeIf { it.keyframeable }?.let { clip ->
                                     KeyframePanel(
@@ -395,6 +492,32 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                         onClose = close,
                                     )
                                 }
+                                Panel.StockOverlay -> StockOverlayPanel(
+                                    onPickGallery = { pickOverlay.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                                    onPickStock = model::addStockOverlay,
+                                    onClose = close,
+                                )
+                                Panel.ColorStudio -> selected?.let { clip ->
+                                    LaunchedEffect(clip.id) { model.loadColorStudio() }
+                                    ColorStudioPanel(
+                                        grade = ui.colorGrade,
+                                        scopes = ui.colorScopes,
+                                        presets = ui.colorPresets,
+                                        busy = ui.colorBusy,
+                                        onUpdate = model::updateColorGrade,
+                                        onPickReference = {
+                                            pickColorRef.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        onApplyMatch = model::applyColorMatch,
+                                        onPickLut = { pickCubeLut.launch(arrayOf("*/*")) },
+                                        onRefreshScopes = model::refreshColorScopes,
+                                        onSavePreset = model::saveColorPreset,
+                                        onApplyPreset = model::applyColorPreset,
+                                        onDeletePreset = model::deleteColorPreset,
+                                        onReset = model::resetColorGrade,
+                                        onClose = close,
+                                    )
+                                }
                                 Panel.TextNew, Panel.TextEdit -> {
                                     val clip = if (shownPanel == Panel.TextEdit) selected else null
                                     if (shownPanel == Panel.TextNew || clip != null) {
@@ -405,6 +528,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                             onLiveChange = { style -> model.liveUpdateText(clip?.id, style) },
                                             onSave = { style -> model.saveTextFull(clip?.id, style) },
                                             onApplyToAll = model::applyStyleToAllText,
+                                            onPerspective = model::setClipPerspective,
                                             onClose = close,
                                             caption = isCaption,
                                         )
@@ -456,7 +580,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 panel = null
                             },
                             addMedia = ::addMedia,
-                            addOverlay = { pickOverlay.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                            addOverlay = { panel = Panel.StockOverlay },
                             addAudio = { pickAudio.launch(arrayOf("audio/*")) },
                             replace = { sound ->
                                 if (sound) pickReplacementSound.launch(arrayOf("audio/*"))
@@ -505,6 +629,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
             renaming = false
         }
     }
+    val context = LocalContext.current
     if (saveDialog) {
         SaveProgressDialog(
             saveState = ui.saveState,
@@ -515,8 +640,45 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 model.saveProgress()
                 saveDialog = false
             },
+            onExportBundle = {
+                saveDialog = false
+                model.exportProjectBundle()
+            },
             onUpdateAutoSave = model::setAutoSave,
             onDismiss = { saveDialog = false },
+        )
+    }
+    ui.exportedBundle?.let { (file, fileName) ->
+        AlertDialog(
+            onDismissRequest = model::dismissExportedBundle,
+            containerColor = ConcatColors.launchRaised,
+            title = { Text(stringResource(R.string.bundle_readyTitle), style = ConcatType.title, color = ConcatColors.fg) },
+            text = { Text(fileName, style = ConcatType.body, color = ConcatColors.fgMuted) },
+            confirmButton = {
+                TextButton(onClick = { saveEditorBundle.launch(fileName) }) {
+                    Text(stringResource(R.string.bundle_saveToDevice), color = ConcatColors.accent)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    TextButton(onClick = {
+                        try {
+                            val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/octet-stream"
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(intent, fileName))
+                            model.dismissExportedBundle()
+                        } catch (_: Exception) {
+                            saveEditorBundle.launch(fileName)
+                        }
+                    }) { Text(stringResource(R.string.bundle_share)) }
+                    TextButton(onClick = model::dismissExportedBundle) { Text(stringResource(R.string.common_cancel)) }
+                }
+            },
         )
     }
 }
@@ -761,6 +923,12 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                         a.openPanel(Panel.Filters)
                     }
                 },
+                Tool(ConcatIcons.Pipette, stringResource(R.string.colorStudio_title), active = panel == Panel.ColorStudio) {
+                    if (a.view?.clips?.isNotEmpty() == true) {
+                        a.selectMain()
+                        a.openPanel(Panel.ColorStudio)
+                    }
+                },
                 Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)),
                 Tool(ConcatIcons.Transition, stringResource(R.string.mediaPane_transitions), active = panel == Panel.Transitions, onClick = open(Panel.Transitions)),
                 Tool(ConcatIcons.Fit, stringResource(R.string.phoneEditor_aspect), active = panel == Panel.Aspect, onClick = open(Panel.Aspect)),
@@ -807,6 +975,7 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
             add(Tool(ConcatIcons.SpeedConstant, stringResource(R.string.common_speed), active = panel == Panel.Speed, onClick = open(Panel.Speed)))
         }
         if (sound) add(Tool(ConcatIcons.Volume, stringResource(R.string.phoneCommon_volume), active = panel == Panel.Volume, onClick = open(Panel.Volume)))
+        if (selected.kind == ClipKind.Video) add(Tool(ConcatIcons.Music, stringResource(R.string.studio_detachAudio), onClick = m::detachAudio))
         if (sound) add(Tool(ConcatIcons.Curves, stringResource(R.string.motion_fade), active = panel == Panel.Fade, onClick = open(Panel.Fade)))
         if (selected.keyframeable) {
             add(
@@ -822,6 +991,10 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         add(Tool(ConcatIcons.Copy, stringResource(R.string.studio_duplicate), onClick = m::duplicate))
         add(Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects, onClick = open(Panel.Effects)))
         if (selected.kind != ClipKind.Audio) add(Tool(ConcatIcons.Filter, stringResource(R.string.mediaPane_filters), active = panel == Panel.Filters, onClick = open(Panel.Filters)))
+        if (selected.kind != ClipKind.Audio) {
+            val graded = selected.videoEffects.any { it.id == "concat.color-studio" && it.enabled }
+            add(Tool(ConcatIcons.Pipette, stringResource(R.string.colorStudio_title), active = panel == Panel.ColorStudio || graded, onClick = open(Panel.ColorStudio)))
+        }
         add(Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) { a.catalogue(Shelf.Effects, true) })
         if (selected.kind != ClipKind.Audio) add(Tool(ConcatIcons.Eye, stringResource(R.string.common_opacity), active = panel == Panel.Opacity, onClick = open(Panel.Opacity)))
         if (picture) add(Tool(ConcatIcons.FlipH, stringResource(R.string.motion_flip), active = selected.flipH, onClick = m::flip))
@@ -908,6 +1081,7 @@ private fun SaveProgressDialog(
     autoSaveEnabled: Boolean,
     intervalSec: Int,
     onSaveNow: () -> Unit,
+    onExportBundle: () -> Unit,
     onUpdateAutoSave: (Boolean, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -960,6 +1134,13 @@ private fun SaveProgressDialog(
                         }
                     }
                 }
+                GhostButton(
+                    text = stringResource(R.string.bundle_export),
+                    icon = ConcatIcons.Export,
+                    height = 38.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onExportBundle,
+                )
             }
         },
         confirmButton = {

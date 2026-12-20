@@ -105,6 +105,13 @@ impl Studio {
             .collect()
     }
 
+    /// Detaches audio from the currently selected video clip, if any.
+    pub fn detach_selected_audio(&mut self) {
+        if let Some(id) = self.edit_targets().first().cloned() {
+            self.detach_audio(&id);
+        }
+    }
+
     /// Takes a video clip's sound off onto a lane of its own, and selects
     /// what came off: the lane it lands on may be a new one, out of view,
     /// and a detach that changed nothing anyone could see read as one that

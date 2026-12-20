@@ -388,6 +388,104 @@ impl Studio {
         self.notify(&tf("textPanel.appliedToAll", &[&count]), false);
     }
 
+    /// Reads the selected clip's `concat.perspective-3d` parameters (pitch,
+    /// yaw, roll, depth, zoom), returning neutral defaults when none is active.
+    pub fn selected_perspective(&self) -> (f32, f32, f32, f32, f32) {
+        let Some(clip) = self.edit_targets().first().and_then(|id| self.clip(id)) else {
+            return (0.0, 0.0, 0.0, 55.0, 100.0);
+        };
+        let Some(effect) = doc_view::chain(&clip.effects)
+            .into_iter()
+            .find(|effect| effect.package == "concat.perspective-3d" && effect.enabled)
+        else {
+            return (0.0, 0.0, 0.0, 55.0, 100.0);
+        };
+        let get = |k: &str, d: f64| {
+            effect
+                .params
+                .get(k)
+                .and_then(|p| p.value)
+                .filter(|v| v.is_finite())
+                .unwrap_or(d) as f32
+        };
+        (
+            get("pitch", 0.0),
+            get("yaw", 0.0),
+            get("roll", 0.0),
+            get("depth", 55.0),
+            get("zoom", 100.0),
+        )
+    }
+
+    /// Applies or removes the `concat.perspective-3d` effect on all selected
+    /// text/picture clips in one undo step.
+    pub fn set_selected_perspective(
+        &mut self,
+        pitch: f32,
+        yaw: f32,
+        roll: f32,
+        depth: f32,
+        zoom: f32,
+    ) {
+        self.flush_commit();
+        let identity = pitch.abs() < 0.1
+            && yaw.abs() < 0.1
+            && roll.abs() < 0.1
+            && (zoom - 100.0).abs() < 0.5;
+        let targets = self.edit_targets();
+        let mut commands = Vec::new();
+        for id in targets {
+            let (Some(item_id), Some(clip)) = (doc_view::parse::<ItemId>(&id), self.clip(&id))
+            else {
+                continue;
+            };
+            let mut chain: Vec<model::Effect> = doc_view::chain(&clip.effects)
+                .into_iter()
+                .filter(|effect| effect.package != "concat.perspective-3d")
+                .cloned()
+                .collect();
+            if !identity {
+                let mut effect =
+                    model::Effect::new(concat_doc::commands::placeholder(), "concat.perspective-3d");
+                effect.params.insert(
+                    "pitch".to_owned(),
+                    model::Param::fixed(Some(f64::from(pitch.clamp(-65.0, 65.0)))),
+                );
+                effect.params.insert(
+                    "yaw".to_owned(),
+                    model::Param::fixed(Some(f64::from(yaw.clamp(-65.0, 65.0)))),
+                );
+                effect.params.insert(
+                    "roll".to_owned(),
+                    model::Param::fixed(Some(f64::from(roll.clamp(-45.0, 45.0)))),
+                );
+                effect.params.insert(
+                    "depth".to_owned(),
+                    model::Param::fixed(Some(f64::from(depth.clamp(0.0, 100.0)))),
+                );
+                effect.params.insert(
+                    "zoom".to_owned(),
+                    model::Param::fixed(Some(f64::from(zoom.clamp(50.0, 180.0)))),
+                );
+                chain.push(effect);
+            }
+            commands.push(Command::UpdateClip {
+                item: item_id,
+                patch: ItemPatch {
+                    effects: Some(chain),
+                    ..ItemPatch::default()
+                },
+            });
+        }
+        if !commands.is_empty() {
+            let cmd = match commands.len() {
+                1 => commands.remove(0),
+                _ => Command::Batch { commands },
+            };
+            self.apply(cmd);
+        }
+    }
+
     /// The inspector's gesture is over: what differs between the echo and
     /// the session becomes commands, as one batch.
     /// An inspector control changed something on the echo and wants it

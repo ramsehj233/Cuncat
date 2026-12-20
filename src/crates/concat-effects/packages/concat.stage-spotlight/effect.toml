@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.stage-spotlight"
+name = "Stage Spotlight"
+kind = "effect"
+category = "Light"
+shelves = ["Featured"]
+order = 9
+intensity = "amount"
+description = "Theatrical volumetric spotlight cone that dims surroundings and focuses light wherever aimed."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 75
+animate = true
+
+[[param]]
+key = "light_x"
+label = "Light X"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 50
+animate = true
+
+[[param]]
+key = "light_y"
+label = "Light Y"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 4
+animate = true
+
+[[param]]
+key = "angle"
+label = "Light Direction"
+unit = "°"
+min = 0
+max = 360
+step = 1
+default = 90
+animate = true
+
+[[param]]
+key = "spread"
+label = "Spread"
+unit = "%"
+min = 10
+max = 100
+step = 1
+default = 42
+animate = true
+
+[[param]]
+key = "warmth"
+label = "Warmth"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 55
+
+[wgsl]
+entry = "effect.wgsl"

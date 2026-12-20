@@ -4,11 +4,16 @@
 package app.concat.editor.ui.projects
 
 import android.app.Application
+import android.content.Intent
 import app.concat.editor.R
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.res.stringResource
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
@@ -94,11 +100,20 @@ import org.json.JSONObject
 /** One project's card: its recents entry, its frame and its length when the editor left them, and what its folder takes on the phone. */
 data class ProjectCard(val info: ProjectInfo, val thumbnail: ImageBitmap?, val duration: Double?, val bytes: Long)
 
+data class ExportedBundleState(
+    val file: File,
+    val fileName: String,
+    val filesCount: Int,
+    val bytes: Long,
+)
+
 data class ProjectsUi(
     val projects: List<ProjectCard> = emptyList(),
     val loading: Boolean = true,
     val message: String? = null,
     val fake: Boolean = false,
+    val bundleBusy: String? = null,
+    val exportedBundle: ExportedBundleState? = null,
 )
 
 /** The aspect choices for a new project, as frame sizes. */
@@ -247,6 +262,120 @@ class ProjectsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Packages [project] and all of its media into a portable `.cuncat` archive using streaming I/O. */
+    fun exportBundle(project: ProjectInfo) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            _ui.update { it.copy(bundleBusy = context.getString(R.string.bundle_exporting)) }
+            try {
+                val safeName = project.name.trim().ifEmpty { "project" }
+                    .replace(Regex("[^A-Za-z0-9 _.-]"), "_")
+                val dir = File(context.cacheDir, "bundles").apply { mkdirs() }
+                val outFile = File(dir, "$safeName.cuncat")
+                val report = app.api.exportProjectBundle(project.path, outFile.absolutePath)
+                _ui.update {
+                    it.copy(
+                        bundleBusy = null,
+                        exportedBundle = ExportedBundleState(
+                            file = outFile,
+                            fileName = "$safeName.cuncat",
+                            filesCount = report.files,
+                            bytes = report.bytes,
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                _ui.update {
+                    it.copy(
+                        bundleBusy = null,
+                        message = error.message ?: context.getString(R.string.bundle_exportFailed),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Streams a staged `.cuncat` bundle into a user-chosen Storage Access Framework [destUri]. */
+    fun saveBundleToUri(source: File, destUri: Uri) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            _ui.update { it.copy(bundleBusy = context.getString(R.string.bundle_exporting)) }
+            try {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(destUri)
+                        ?: throw IllegalStateException("Could not open destination file")
+                    out.use { output ->
+                        source.inputStream().use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                _ui.update {
+                    it.copy(
+                        bundleBusy = null,
+                        exportedBundle = null,
+                        message = context.getString(R.string.bundle_saved),
+                    )
+                }
+            } catch (error: Exception) {
+                _ui.update {
+                    it.copy(
+                        bundleBusy = null,
+                        message = error.message ?: context.getString(R.string.bundle_exportFailed),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Imports a portable `.cuncat` archive selected via SAF using streaming 64 KiB I/O. */
+    fun importBundle(uri: Uri, onOpen: (String) -> Unit) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            _ui.update { it.copy(bundleBusy = context.getString(R.string.bundle_importing)) }
+            val dir = File(context.cacheDir, "bundles").apply { mkdirs() }
+            val temp = File(dir, "import_${System.currentTimeMillis()}.cuncat")
+            try {
+                withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open selected .cuncat file")
+                    input.use { stream ->
+                        temp.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = stream.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+                val info = app.api.importProjectBundle(temp.absolutePath, app.projectsDir.absolutePath)
+                _ui.update { it.copy(bundleBusy = null) }
+                reload()
+                onOpen(info.path)
+            } catch (error: Exception) {
+                _ui.update {
+                    it.copy(
+                        bundleBusy = null,
+                        message = error.message ?: context.getString(R.string.bundle_importFailed),
+                    )
+                }
+            } finally {
+                withContext(Dispatchers.IO) { temp.delete() }
+            }
+        }
+    }
+
+    fun dismissExportedBundle() = _ui.update { it.copy(exportedBundle = null) }
+
     fun dismissMessage() = _ui.update { it.copy(message = null) }
 }
 
@@ -261,6 +390,7 @@ fun ProjectsScreen(
     onSettings: () -> Unit = {},
     model: ProjectsViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
     val ui by model.ui.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -268,6 +398,17 @@ fun ProjectsScreen(
     var templates by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<ProjectInfo?>(null) }
     var deleting by remember { mutableStateOf<ProjectInfo?>(null) }
+    val importBundleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importBundle(uri) { path -> onOpen(path, null) }
+    }
+    val saveBundleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { destUri ->
+        val staged = ui.exportedBundle
+        if (destUri != null && staged != null) {
+            model.saveBundleToUri(staged.file, destUri)
+        }
+    }
     LaunchedEffect(Unit) { model.reload() }
     val shown = ui.projects.filter { query.isBlank() || it.info.name.contains(query.trim(), ignoreCase = true) }
 
@@ -295,6 +436,26 @@ fun ProjectsScreen(
                 QuickAction(ConcatIcons.Rows, stringResource(R.string.mediaPane_autoCaptions), Modifier.weight(1f)) { creating = "captions" }
                 QuickAction(ConcatIcons.Waveform, stringResource(R.string.speech_textToSpeech), Modifier.weight(1f)) { creating = "speech" }
                 QuickAction(ConcatIcons.Slot, stringResource(R.string.mediaPane_templates), Modifier.weight(1f)) { templates = true }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.lg)).background(ConcatColors.launchPanel)
+                    .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.lg))
+                    .clickable(enabled = ui.bundleBusy == null) { importBundleLauncher.launch(arrayOf("*/*")) }
+                    .padding(horizontal = Spacing.md, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(ConcatColors.raised), contentAlignment = Alignment.Center) {
+                    ConcatIcon(ConcatIcons.Import, tint = ConcatColors.accent, size = 18.dp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.bundle_import), style = ConcatType.label, color = ConcatColors.fg)
+                    Text(stringResource(R.string.bundle_importHint), style = ConcatType.caption, color = ConcatColors.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(".cuncat", style = ConcatType.badge, color = ConcatColors.accent,
+                    modifier = Modifier.clip(RoundedCornerShape(Radii.xs)).background(ConcatColors.raised).padding(horizontal = 6.dp, vertical = 3.dp))
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -330,6 +491,7 @@ fun ProjectsScreen(
                 onRename = { renaming = card.info },
                 onDuplicate = { model.duplicate(card.info) },
                 onSaveTemplate = { model.saveTemplate(card.info) },
+                onExportBundle = { model.exportBundle(card.info) },
                 onDelete = { deleting = card.info },
             )
         }
@@ -371,6 +533,63 @@ fun ProjectsScreen(
             model.reload()
             onOpen(path, null)
         })
+    }
+    ui.bundleBusy?.let { busyText ->
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = ConcatColors.launchRaised,
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = ConcatColors.accent, strokeWidth = 2.5.dp)
+                    Text(busyText, style = ConcatType.body, color = ConcatColors.fg)
+                }
+            },
+            confirmButton = {},
+        )
+    }
+    ui.exportedBundle?.let { bundle ->
+        val sizeText = Formatter.formatShortFileSize(context, bundle.bytes)
+        AlertDialog(
+            onDismissRequest = model::dismissExportedBundle,
+            containerColor = ConcatColors.launchRaised,
+            title = { Text(stringResource(R.string.bundle_readyTitle), style = ConcatType.title, color = ConcatColors.fg) },
+            text = {
+                Text(
+                    stringResource(R.string.bundle_readyBody, bundle.fileName, bundle.filesCount, sizeText),
+                    style = ConcatType.body,
+                    color = ConcatColors.fgMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { saveBundleLauncher.launch(bundle.fileName) }) {
+                    Text(stringResource(R.string.bundle_saveToDevice), color = ConcatColors.accent)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    TextButton(onClick = {
+                        try {
+                            val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.files", bundle.file)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/octet-stream"
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                putExtra(Intent.EXTRA_SUBJECT, bundle.fileName)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(intent, bundle.fileName))
+                            model.dismissExportedBundle()
+                        } catch (_: Exception) {
+                            saveBundleLauncher.launch(bundle.fileName)
+                        }
+                    }) {
+                        Text(stringResource(R.string.bundle_share))
+                    }
+                    TextButton(onClick = model::dismissExportedBundle) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            },
+        )
     }
     ui.message?.let { message ->
         AlertDialog(
@@ -452,7 +671,15 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectTile(card: ProjectCard, onOpen: () -> Unit, onRename: () -> Unit, onDuplicate: () -> Unit, onSaveTemplate: () -> Unit, onDelete: () -> Unit) {
+private fun ProjectTile(
+    card: ProjectCard,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onSaveTemplate: () -> Unit,
+    onExportBundle: () -> Unit,
+    onDelete: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val project = card.info
@@ -505,6 +732,10 @@ private fun ProjectTile(card: ProjectCard, onOpen: () -> Unit, onRename: () -> U
                     DropdownMenuItem(text = { Text(stringResource(R.string.phoneTemplates_saveAs)) }, leadingIcon = { ConcatIcon(ConcatIcons.Slot, size = 18.dp) }, onClick = {
                         menu = false
                         onSaveTemplate()
+                    })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.bundle_export)) }, leadingIcon = { ConcatIcon(ConcatIcons.Export, size = 18.dp) }, onClick = {
+                        menu = false
+                        onExportBundle()
                     })
                     DropdownMenuItem(text = { Text(stringResource(R.string.common_delete), color = ConcatColors.danger) }, leadingIcon = { ConcatIcon(ConcatIcons.Trash, tint = ConcatColors.danger, size = 18.dp) }, onClick = {
                         menu = false

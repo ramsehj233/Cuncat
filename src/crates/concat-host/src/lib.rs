@@ -22,10 +22,12 @@
 pub mod account;
 pub mod awake;
 pub mod brush;
+pub mod bundle;
 pub mod capcut;
 pub mod caption_styles;
 pub mod captions;
 pub mod cards;
+pub mod color_studio;
 pub mod consolidate;
 #[cfg(test)]
 mod consolidate_tests;

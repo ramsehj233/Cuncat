@@ -515,6 +515,17 @@ impl Package {
         set: &BTreeMap<String, f64>,
         reveal_map: Option<Arc<RevealMap>>,
     ) -> Option<ShaderPass> {
+        self.pass_with_lut(set, reveal_map, None)
+    }
+
+    /// Like [`Package::pass`], allowing a clip-attached `.cube` 3D LUT to
+    /// override the package's bundled table when present.
+    pub fn pass_with_lut(
+        &self,
+        set: &BTreeMap<String, f64>,
+        reveal_map: Option<Arc<RevealMap>>,
+        custom_lut: Option<Arc<Lut>>,
+    ) -> Option<ShaderPass> {
         let shader = self.shader.as_ref()?;
         let intensity = if self.kind() == Kind::Filter {
             (set.get(INTENSITY).copied().unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32
@@ -526,7 +537,7 @@ impl Package {
             &values,
             &self.manifest.params,
             intensity,
-            self.lut.clone(),
+            custom_lut.or_else(|| self.lut.clone()),
             reveal_map,
         ))
     }
@@ -671,6 +682,7 @@ impl Package {
             params,
             enabled: link.enabled,
             keys,
+            lut: link.lut.clone(),
         }
     }
 
@@ -1350,11 +1362,42 @@ impl Catalogue {
             .iter()
             .filter(|applied| applied.enabled)
             .filter_map(|applied| {
+                let custom_lut = applied.lut.as_deref().and_then(load_external_lut);
                 self.get(&applied.id)?
-                    .pass(&params_of(applied), reveal_map.clone())
+                    .pass_with_lut(&params_of(applied), reveal_map.clone(), custom_lut)
             })
             .collect()
     }
+}
+
+/// Loads and caches an external `.cube` 3D LUT file safely (never panics;
+/// invalid or unreadable files simply return `None`).
+fn load_external_lut(path: &str) -> Option<Arc<Lut>> {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<Lut>>>>> = OnceLock::new();
+    if path.is_empty() {
+        return None;
+    }
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read()
+        && let Some(cached) = guard.get(path)
+    {
+        return cached.clone();
+    }
+    let parsed = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| crate::cube::parse(&text).ok())
+        .map(Arc::new);
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(path.to_owned(), parsed.clone());
+    }
+    parsed
+}
+
+impl Catalogue {
 
     /// The complete FFmpeg audio filter string for a clip's filters, or the
     /// empty string if it has none. Filters apply in the order they were
@@ -1408,6 +1451,7 @@ mod tests {
             params: params.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
             enabled: false,
             keys: BTreeMap::new(),
+            lut: None,
         };
         let mut green = link("concat.green-screen", &[("similarity", 40.0)]);
         assert!(catalogue.upgrade(&mut green));

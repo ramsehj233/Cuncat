@@ -2999,6 +2999,7 @@ export component AudioPanel inherits VerticalLayout {
 
     callback set(field: ClipField, value: float);
     callback commit();
+    callback detach-audio();
 
     /// A fade longer than half the clip would overlap the other one.
     property <float> fade-limit: Math.max(0.1, Math.min(10, root.selected.duration / 2));
@@ -3178,6 +3179,18 @@ export component AudioPanel inherits VerticalLayout {
                 selected: root.selected;
                 set(field, value) => { root.set(field, value); }
                 commit => { root.commit(); }
+            }
+
+            if !root.with-speed: HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 6px;
+                padding-bottom: 4px;
+                Button {
+                    label: I18n.t("studio.detachAudio");
+                    block: true;
+                    clicked => { root.detach-audio(); }
+                }
             }
         }
     }

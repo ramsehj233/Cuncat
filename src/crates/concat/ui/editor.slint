@@ -171,6 +171,7 @@ export global Editor {
     /// A shape's colour; see ShapePanel.set-colour.
     callback clip-shape-colour(which: int, value: color);
     callback clip-commit();
+    callback detach-audio();
     /// The families a title can be set in: the bundled face, the user's
     /// own fonts, then the machine's. See `Studio::font_families`.
     in-out property <[string]> font-families;
@@ -183,6 +184,12 @@ export global Editor {
     callback text-style-default();
     /// Applies the selected title's full font & style to every title on the timeline.
     callback text-style-apply-all();
+    in-out property <float> text-persp-pitch: 0;
+    in-out property <float> text-persp-yaw: 0;
+    in-out property <float> text-persp-roll: 0;
+    in-out property <float> text-persp-depth: 55;
+    in-out property <float> text-persp-zoom: 100;
+    callback text-set-perspective(pitch: float, yaw: float, roll: float, depth: float, zoom: float);
 
     // The effect catalogue's shelves, published once, and the selected
     // clip's two chains with a row per parameter. See PresetStack.

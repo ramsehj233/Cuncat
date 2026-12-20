@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 import { ResizeBox } from "../primitives/resize-box.slint";
+import { Editor } from "../editor.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph } from "../icons.slint";
@@ -897,6 +898,113 @@ export component TextPanel inherits VerticalLayout {
             unit: "%";
             unit-scale: 100;
             changed(v) => { root.set(ClipField.offset-y, v); root.commit(); }
+        }
+        }
+    }
+
+    // ── 3D perspective ───────────────────────────────────────────────────
+    Section {
+        persp := SectionHeader {
+            title: I18n.t("textPanel.perspective");
+            collapsible: true;
+            summary: Math.round(Editor.text-persp-pitch) + "° · " + Math.round(Editor.text-persp-yaw) + "°";
+        }
+
+        if persp.open: SectionBody {
+        HorizontalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 4px;
+            Button {
+                label: I18n.t("textPanel.perspFlat");
+                ghost: true;
+                clicked => { Editor.text-set-perspective(0, 0, 0, 55, 100); }
+            }
+            Button {
+                label: I18n.t("textPanel.perspCinemaUp");
+                ghost: true;
+                clicked => { Editor.text-set-perspective(32, 0, 0, 70, 105); }
+            }
+            Button {
+                label: I18n.t("textPanel.perspTiltLeft");
+                ghost: true;
+                clicked => { Editor.text-set-perspective(0, 34, 0, 65, 100); }
+            }
+            Button {
+                label: I18n.t("textPanel.perspCrawl");
+                ghost: true;
+                clicked => { Editor.text-set-perspective(48, 0, 0, 88, 110); }
+            }
+        }
+
+        Param {
+            label: I18n.t("textPanel.perspPitch");
+            value: Editor.text-persp-pitch;
+            minimum: -65;
+            maximum: 65;
+            step: 0.5;
+            default-value: 0;
+            fmt: ParamFormat.degrees;
+            unit: "°";
+            changed(v) => {
+                Editor.text-set-perspective(v, Editor.text-persp-yaw, Editor.text-persp-roll, Editor.text-persp-depth, Editor.text-persp-zoom);
+            }
+        }
+
+        Param {
+            label: I18n.t("textPanel.perspYaw");
+            value: Editor.text-persp-yaw;
+            minimum: -65;
+            maximum: 65;
+            step: 0.5;
+            default-value: 0;
+            fmt: ParamFormat.degrees;
+            unit: "°";
+            changed(v) => {
+                Editor.text-set-perspective(Editor.text-persp-pitch, v, Editor.text-persp-roll, Editor.text-persp-depth, Editor.text-persp-zoom);
+            }
+        }
+
+        Param {
+            label: I18n.t("textPanel.perspRoll");
+            value: Editor.text-persp-roll;
+            minimum: -45;
+            maximum: 45;
+            step: 0.5;
+            default-value: 0;
+            fmt: ParamFormat.degrees;
+            unit: "°";
+            changed(v) => {
+                Editor.text-set-perspective(Editor.text-persp-pitch, Editor.text-persp-yaw, v, Editor.text-persp-depth, Editor.text-persp-zoom);
+            }
+        }
+
+        Param {
+            label: I18n.t("textPanel.perspDepth");
+            value: Editor.text-persp-depth;
+            minimum: 0;
+            maximum: 100;
+            step: 1;
+            default-value: 55;
+            fmt: ParamFormat.percent;
+            unit: "%";
+            changed(v) => {
+                Editor.text-set-perspective(Editor.text-persp-pitch, Editor.text-persp-yaw, Editor.text-persp-roll, v, Editor.text-persp-zoom);
+            }
+        }
+
+        Param {
+            label: I18n.t("common.scale");
+            value: Editor.text-persp-zoom;
+            minimum: 50;
+            maximum: 180;
+            step: 1;
+            default-value: 100;
+            fmt: ParamFormat.percent;
+            unit: "%";
+            changed(v) => {
+                Editor.text-set-perspective(Editor.text-persp-pitch, Editor.text-persp-yaw, Editor.text-persp-roll, Editor.text-persp-depth, v);
+            }
         }
         }
     }

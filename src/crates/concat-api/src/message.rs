@@ -27,6 +27,8 @@
 //! refusals.
 
 use crate::wire::{Command, ShapeStyle, TextStyle, VideoSettings};
+use concat_host::bundle::BundleReport;
+use concat_host::color_studio::{ColorGradeParams, ColorPreset, ColorScopes};
 use concat_host::export::Progress;
 use concat_host::media::MediaSummary;
 use concat_host::templates::TemplateInfo;
@@ -562,6 +564,107 @@ pub enum Request {
         #[serde(default)]
         height: Option<u32>,
     },
+
+    /// Analyses a reference image against a clip frame on the CPU and returns
+    /// automatic Color Match grading parameters (Lumetri + 3-Way Wheels).
+    #[serde(rename = "color.match")]
+    ColorMatch {
+        /// The project folder.
+        path: String,
+        /// The target clip id.
+        clip_id: String,
+        /// Reference image (`.jpg`/`.png`/`.webp`) or video frame path.
+        ref_image_path: String,
+        /// Timeline timestamp in seconds to sample on the target clip.
+        #[serde(default)]
+        timestamp: f64,
+        /// Match intensity (`0.0..=1.0`, default `1.0`).
+        #[serde(default = "default_one")]
+        match_strength: f64,
+        /// Protect natural skin tones from extreme shifts (default `true`).
+        #[serde(default = "default_true")]
+        skin_protect: bool,
+    },
+    /// Reads the clip's current Color Studio grading parameters.
+    #[serde(rename = "color.getGrade")]
+    ColorGetGrade {
+        /// The project folder.
+        path: String,
+        /// The target clip id.
+        clip_id: String,
+    },
+    /// Applies a full [`ColorGradeParams`] grade onto a clip's single-pass
+    /// `concat.color-studio` WGSL shader effect in one undo step.
+    #[serde(rename = "color.setGrade")]
+    ColorSetGrade {
+        /// The project folder.
+        path: String,
+        /// The target clip id.
+        clip_id: String,
+        /// Complete color grading parameters.
+        params: ColorGradeParams,
+    },
+    /// Computes lightweight CPU RGB Histogram & Luma Waveform scopes for a clip.
+    #[serde(rename = "color.scopes")]
+    ColorScopes {
+        /// The project folder.
+        path: String,
+        /// The target clip id.
+        clip_id: String,
+        /// Timeline timestamp in seconds.
+        #[serde(default)]
+        timestamp: f64,
+    },
+    /// Saves a named Color Studio preset on disk.
+    #[serde(rename = "color.presetSave")]
+    ColorPresetSave {
+        /// Display name for the preset.
+        name: String,
+        /// Grading parameters to save.
+        params: ColorGradeParams,
+    },
+    /// Loads a named Color Studio preset from disk.
+    #[serde(rename = "color.presetLoad")]
+    ColorPresetLoad {
+        /// Preset name.
+        name: String,
+    },
+    /// Lists all saved Color Studio presets.
+    #[serde(rename = "color.presetList")]
+    ColorPresetList,
+    /// Deletes a named Color Studio preset.
+    #[serde(rename = "color.presetDelete")]
+    ColorPresetDelete {
+        /// Preset name.
+        name: String,
+    },
+
+    /// Exports a project folder and all of its media, fonts, LUTs, and Color
+    /// Match references into one portable `.cuncat` archive using streaming I/O.
+    #[serde(rename = "project.exportBundle")]
+    ProjectExportBundle {
+        /// The project folder to package.
+        path: String,
+        /// Destination `.cuncat` file path to write.
+        output: String,
+    },
+    /// Imports a portable `.cuncat` archive into a new project folder under
+    /// `location`, rewrites all media paths locally, and records it in recents.
+    #[serde(rename = "project.importBundle")]
+    ProjectImportBundle {
+        /// Source `.cuncat` archive path.
+        bundle: String,
+        /// Parent directory where the extracted project folder will be created.
+        location: String,
+    },
+}
+
+fn default_one() -> f64 {
+    1.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// One template slot and the file that takes it.
@@ -837,6 +940,18 @@ pub enum Reply {
     Captions(Vec<CaptionInfo>),
     /// [`Request::CaptionsEdit`].
     CaptionsEdited(Box<CaptionsEdited>),
+    /// [`Request::ColorMatch`] and [`Request::ColorGetGrade`].
+    ColorGrade(Box<ColorGradeParams>),
+    /// [`Request::ColorScopes`].
+    ColorScopes(Box<ColorScopes>),
+    /// [`Request::ColorPresetSave`] and [`Request::ColorPresetLoad`].
+    ColorPreset(Box<ColorPreset>),
+    /// [`Request::ColorPresetList`].
+    ColorPresets(Vec<ColorPreset>),
+    /// [`Request::ProjectExportBundle`].
+    BundleExported(BundleReport),
+    /// [`Request::ProjectImportBundle`].
+    Project(ProjectInfo),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before

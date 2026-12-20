@@ -641,3 +641,145 @@ fun PreviewOverlay(
         }
     }
 }
+
+/** Package IDs of directional Light effects that expose `light_x`, `light_y`, and `angle`. */
+val DIRECTIONAL_LIGHT_IDS = setOf(
+    "concat.god-rays", "concat.angel-glow", "concat.angel-wings", "concat.sunbeam",
+    "concat.cathedral-rays", "concat.anamorphic-flare", "concat.rainbow-prism", "concat.golden-rim",
+    "concat.stage-spotlight", "concat.neon-rim", "concat.aurora-light", "concat.starburst",
+    "concat.soft-halo", "concat.prism-leak", "concat.warm-bokeh", "concat.caustics-light",
+    "concat.window-blind-light", "concat.sunset-blaze", "concat.moonbeam", "concat.laser-beams",
+    "concat.fairy-lights", "concat.disco-light", "concat.police-beacon", "concat.firelight",
+    "concat.holy-aura", "concat.diamond-sparkle", "concat.projector-beam", "concat.sunrise-mist",
+    "concat.cyber-grid-glow", "concat.crystal-flare", "concat.velvet-bloom", "concat.eclipse-ring",
+    "concat.lens-flare",
+)
+
+/**
+ * Interactive on-preview directional light handle: drag the glowing sun orb to move the light
+ * origin anywhere on the video frame, or drag the aim arrow tip to rotate the beam 360°.
+ */
+@Composable
+fun LightDirectionOverlay(
+    xPercent: Double,
+    yPercent: Double,
+    angleDeg: Double,
+    hasAngle: Boolean,
+    onCommit: (xPercent: Double, yPercent: Double, angleDeg: Double) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var liveX by remember(xPercent) { mutableStateOf(xPercent.toFloat()) }
+    var liveY by remember(yPercent) { mutableStateOf(yPercent.toFloat()) }
+    var liveAngle by remember(angleDeg) { mutableStateOf(angleDeg.toFloat()) }
+    val curCommit by rememberUpdatedState(onCommit)
+    val curHasAngle by rememberUpdatedState(hasAngle)
+
+    Canvas(
+        modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat().coerceAtLeast(1f)
+                val h = size.height.toFloat().coerceAtLeast(1f)
+                val origin = Offset(liveX / 100f * w, liveY / 100f * h)
+                val armLen = 68.dp.toPx()
+                val rad = liveAngle * PI / 180.0
+                val aimTip = Offset(
+                    origin.x + (cos(rad) * armLen).toFloat(),
+                    origin.y + (sin(rad) * armLen).toFloat(),
+                )
+                val reach = 30.dp.toPx()
+                val draggingAim = curHasAngle && (down.position - aimTip).getDistance() < reach
+                val draggingOrb = !draggingAim && (down.position - origin).getDistance() < reach * 1.25f
+                if (!draggingAim && !draggingOrb) return@awaitEachGesture
+                down.consume()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.pressed } ?: break
+                    change.consume()
+                    if (draggingAim) {
+                        val v = change.position - Offset(liveX / 100f * w, liveY / 100f * h)
+                        var deg = (atan2(v.y, v.x) * 180.0 / PI).toFloat()
+                        if (deg < 0f) deg += 360f
+                        liveAngle = deg
+                    } else {
+                        liveX = (change.position.x / w * 100f).coerceIn(0f, 100f)
+                        liveY = (change.position.y / h * 100f).coerceIn(0f, 100f)
+                    }
+                }
+                curCommit(liveX.toDouble(), liveY.toDouble(), liveAngle.toDouble())
+            }
+        },
+    ) {
+        val origin = Offset(liveX / 100f * size.width, liveY / 100f * size.height)
+        val gold = Color(0xFFFFD166)
+        if (hasAngle) {
+            val armLen = 68.dp.toPx()
+            val rad = liveAngle * PI / 180.0
+            val tip = Offset(
+                origin.x + (cos(rad) * armLen).toFloat(),
+                origin.y + (sin(rad) * armLen).toFloat(),
+            )
+            // Soft directional beam guide cone
+            val spreadRad = 0.28
+            val c1 = Offset(origin.x + (cos(rad - spreadRad) * armLen * 1.15f).toFloat(), origin.y + (sin(rad - spreadRad) * armLen * 1.15f).toFloat())
+            val c2 = Offset(origin.x + (cos(rad + spreadRad) * armLen * 1.15f).toFloat(), origin.y + (sin(rad + spreadRad) * armLen * 1.15f).toFloat())
+            drawLine(gold.copy(alpha = 0.35f), origin, c1, strokeWidth = 1.2.dp.toPx())
+            drawLine(gold.copy(alpha = 0.35f), origin, c2, strokeWidth = 1.2.dp.toPx())
+            drawLine(Color.Black.copy(alpha = 0.45f), origin, tip, strokeWidth = 4.dp.toPx())
+            drawLine(gold, origin, tip, strokeWidth = 2.dp.toPx())
+            drawCircle(Color.Black.copy(alpha = 0.45f), 11.dp.toPx(), tip)
+            drawCircle(Color.White, 9.dp.toPx(), tip)
+            drawCircle(gold, 5.dp.toPx(), tip)
+        }
+        // Glowing sun origin orb
+        drawCircle(gold.copy(alpha = 0.28f), 22.dp.toPx(), origin)
+        drawCircle(Color.Black.copy(alpha = 0.45f), 13.dp.toPx(), origin)
+        drawCircle(Color.White, 11.dp.toPx(), origin)
+        drawCircle(gold, 6.5.dp.toPx(), origin)
+    }
+}
+
+/**
+ * Interactive Before/After split divider rendered over the video preview when Color Studio
+ * Split Compare is enabled: drag left/right to scrub the split wipe position (0.05..0.95).
+ */
+@Composable
+fun SplitCompareOverlay(
+    splitPosition: Float,
+    onChange: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var livePos by remember(splitPosition) { mutableStateOf(splitPosition.coerceIn(0.05f, 0.95f)) }
+    val curChange by rememberUpdatedState(onChange)
+    val curCommit by rememberUpdatedState(onCommit)
+
+    Canvas(
+        modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat().coerceAtLeast(1f)
+                val lineX = livePos * w
+                if (abs(down.position.x - lineX) > 32.dp.toPx()) return@awaitEachGesture
+                down.consume()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.pressed } ?: break
+                    change.consume()
+                    val next = (change.position.x / w).coerceIn(0.05f, 0.95f)
+                    livePos = next
+                    curChange(next)
+                }
+                curCommit(livePos)
+            }
+        },
+    ) {
+        val x = livePos * size.width
+        drawLine(Color.Black.copy(alpha = 0.5f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 3.5.dp.toPx())
+        drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.6.dp.toPx())
+        val mid = Offset(x, size.height * 0.5f)
+        drawCircle(Color.Black.copy(alpha = 0.5f), 15.dp.toPx(), mid)
+        drawCircle(Color.White, 13.dp.toPx(), mid)
+        drawCircle(ConcatColors.accent, 6.dp.toPx(), mid)
+    }
+}

@@ -22,6 +22,9 @@ import androidx.lifecycle.viewModelScope
 import app.concat.editor.api.AppliedEffect
 import app.concat.editor.api.ClipBounds
 import app.concat.editor.api.ClipKind
+import app.concat.editor.api.ColorGradeParams
+import app.concat.editor.api.ColorPreset
+import app.concat.editor.api.ColorScopes
 import app.concat.editor.api.Commands
 import app.concat.editor.api.JobTracker
 import app.concat.editor.api.ProjectView
@@ -80,6 +83,8 @@ data class EditorUi(
     val stabilizing: Float? = null,
     /** Background removal progress: Pair(fetchingModel, fraction 0..1), or null when idle. */
     val cuttingOut: Pair<Boolean, Float>? = null,
+    /** True while a user cancellation of background removal is in flight. */
+    val cutoutCancelling: Boolean = false,
     /** Project progress save status shown in the editor header. */
     val saveState: SaveState = SaveState.Saved,
     /** Epoch millis when the project was last written cleanly to disk, or null if not yet saved in this session. */
@@ -88,6 +93,16 @@ data class EditorUi(
     val autoSaveEnabled: Boolean = true,
     /** Auto-Save cadence in seconds (2 = near-instant after edits, or 15 / 30 / 60). */
     val autoSaveIntervalSec: Int = 2,
+    /** Active clip's Color Studio parameters (single-pass WGSL shader). */
+    val colorGrade: ColorGradeParams = ColorGradeParams(),
+    /** Live CPU-computed RGB Histogram & Luma Waveform scopes. */
+    val colorScopes: ColorScopes? = null,
+    /** Saved Color Studio presets on disk. */
+    val colorPresets: List<ColorPreset> = emptyList(),
+    /** True while Color Match CPU analysis or `.cuncat` bundling is running. */
+    val colorBusy: Boolean = false,
+    /** Staged `.cuncat` project bundle ready to save via SAF or share. */
+    val exportedBundle: Pair<File, String>? = null,
 )
 
 /**
@@ -833,47 +848,85 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     private fun startCutoutAnalyse() {
-        _ui.update { it.copy(cuttingOut = false to 0f) }
+        _ui.update { it.copy(cuttingOut = false to 0f, cutoutCancelling = false) }
         cutouts.expect()
         viewModelScope.launch {
             try {
-                cutouts.start(api.clipsCutoutAnalyse(path))
+                // If a previous cutout analysis is still unwinding (e.g. user changed subject),
+                // cancel it cleanly first so the new request starts instead of failing with Busy.
+                val jobId = try {
+                    api.clipsCutoutAnalyse(path)
+                } catch (busy: Exception) {
+                    if (busy.message?.contains("already running", ignoreCase = true) == true) {
+                        runCatching { api.cutoutCancel("") }
+                        delay(200)
+                        api.clipsCutoutAnalyse(path)
+                    } else {
+                        throw busy
+                    }
+                }
+                if (_ui.value.cutoutCancelling) {
+                    runCatching { api.cutoutCancel(jobId) }
+                    cutouts.stop()
+                    _ui.update { it.copy(cuttingOut = null, cutoutCancelling = false) }
+                } else {
+                    cutouts.start(jobId)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 cutouts.stop()
-                _ui.update { it.copy(cuttingOut = null) }
+                _ui.update { it.copy(cuttingOut = null, cutoutCancelling = false) }
                 Log.w(TAG, "clips.cutoutAnalyse failed", error)
+                say(error.message ?: t(R.string.phoneJobs_didNotWork))
             }
         }
     }
 
     fun cancelCutout() {
-        val job = cutouts.job ?: return
+        _ui.update { it.copy(cutoutCancelling = true) }
+        val job = cutouts.job.orEmpty()
         viewModelScope.launch {
             try {
                 api.cutoutCancel(job)
             } catch (error: Exception) {
                 Log.w(TAG, "cutout cancel failed", error)
+                cutouts.stop()
+                _ui.update { it.copy(cuttingOut = null, cutoutCancelling = false) }
             }
+        }
+    }
+
+    /** Extracts audio from the selected video clip into a standalone synchronized audio track. */
+    fun detachAudio() {
+        val clip = selectedClip()?.takeIf { it.kind == ClipKind.Video } ?: return
+        edit(R.string.studio_detachAudio) {
+            val command = if (clip.muted) {
+                Commands.batch(listOf(Commands.updateClip(clip.id, JSONObject().put("muted", false)), Commands.detachAudio(clip.id)))
+            } else {
+                Commands.detachAudio(clip.id)
+            }
+            val view = apply(command)
+            say(t(R.string.studio_detachAudio))
+            view
         }
     }
 
     private fun onCutout(event: JSONObject) {
         when (event.optString("event")) {
             "cutout.progress" -> _ui.update {
-                it.copy(
+                if (it.cutoutCancelling) it else it.copy(
                     cuttingOut = event.optBoolean("fetching", false) to event.optDouble("fraction", 0.0).toFloat().coerceIn(0f, 1f),
                 )
             }
             "cutout.done" -> {
                 cutouts.stop()
-                _ui.update { it.copy(cuttingOut = null) }
+                _ui.update { it.copy(cuttingOut = null, cutoutCancelling = false) }
                 viewModelScope.launch(Dispatchers.IO) { preview?.refresh() }
             }
             "cutout.failed" -> {
                 cutouts.stop()
-                _ui.update { it.copy(cuttingOut = null) }
+                _ui.update { it.copy(cuttingOut = null, cutoutCancelling = false) }
                 if (!event.wasCancelled()) say(event.errorMessage(t(R.string.phoneJobs_didNotWork)))
             }
         }
@@ -1207,6 +1260,86 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
+    /** Updates position & direction of an active directional Light effect on a clip in one step. */
+    fun setLightSource(
+        clipId: String,
+        effectIndex: Int,
+        xKey: String,
+        yKey: String,
+        xVal: Double,
+        yVal: Double,
+        angleVal: Double?,
+    ) {
+        val clip = _ui.value.view?.clip(clipId) ?: return
+        val links = clip.videoEffects.map { JSONObject(it.raw.toString()) }
+        val target = links.getOrNull(effectIndex) ?: return
+        val params = target.optJSONObject("params") ?: JSONObject().also { target.put("params", it) }
+        params.put(xKey, xVal.coerceIn(0.0, 100.0))
+        params.put(yKey, yVal.coerceIn(0.0, 100.0))
+        if (angleVal != null) params.put("angle", ((angleVal % 360.0) + 360.0) % 360.0)
+        viewModelScope.launch {
+            edits.withLock {
+                try {
+                    val view = apply(Commands.setChain(clipId, "videoEffects", links))
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { ui ->
+                        ui.copy(
+                            view = view,
+                            selected = ui.selected?.takeIf { view.clip(it) != null },
+                            position = ui.position.coerceAtMost(view.duration),
+                        )
+                    }
+                    saveSoon()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "setLightSource failed", error)
+                }
+            }
+        }
+    }
+
+    /** Applies or removes the 3D projective perspective shader (`concat.perspective-3d`) on the selected clip (text/overlay/video). */
+    fun setClipPerspective(pitch: Double, yaw: Double, roll: Double, depth: Double, zoom: Double) {
+        val clip = selectedClip() ?: return
+        val identity = kotlin.math.abs(pitch) < 0.1 && kotlin.math.abs(yaw) < 0.1 && kotlin.math.abs(roll) < 0.1 && kotlin.math.abs(zoom - 100.0) < 0.5
+        val kept = clip.videoEffects.filterNot { it.id == "concat.perspective-3d" }.map { it.raw }.toMutableList()
+        if (!identity) {
+            kept += JSONObject()
+                .put("id", "concat.perspective-3d")
+                .put("enabled", true)
+                .put(
+                    "params",
+                    JSONObject()
+                        .put("pitch", pitch.coerceIn(-65.0, 65.0))
+                        .put("yaw", yaw.coerceIn(-65.0, 65.0))
+                        .put("roll", roll.coerceIn(-45.0, 45.0))
+                        .put("depth", depth.coerceIn(0.0, 100.0))
+                        .put("zoom", zoom.coerceIn(50.0, 180.0)),
+                )
+        }
+        viewModelScope.launch {
+            edits.withLock {
+                try {
+                    val view = apply(Commands.setChain(clip.id, "videoEffects", kept))
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { ui ->
+                        ui.copy(
+                            view = view,
+                            selected = ui.selected?.takeIf { view.clip(it) != null },
+                            position = ui.position.coerceAtMost(view.duration),
+                        )
+                    }
+                    saveSoon()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "setClipPerspective failed", error)
+                }
+            }
+        }
+    }
+
     /**
      * Applies the chosen text typography & style (font, weight, italic, underline,
      * strikethrough, case, alignment, size, color, opacity, shadow, stroke, plate)
@@ -1382,6 +1515,33 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
      * Picked pictures over the main track: each onto a new lane on top, at
      * the playhead.
      */
+    /** Generates and places one built-in HD stock overlay onto a new overlay track, immediately selected for rotate/resize. */
+    fun addStockOverlay(item: StockOverlayItem) {
+        change(item.name) {
+            app.media.setPaused(true)
+            try {
+                val stockDir = File(File(path, "media"), "stock")
+                val file = withContext(Dispatchers.IO) { renderStockOverlayPng(stockDir, item) }
+                val after = api.import(path, file.absolutePath)
+                val id = after.createdId ?: after.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
+                    ?: return@change after
+                val lane = apply(Commands.addTrack(bottom = false))
+                val trackId = lane.createdId ?: lane.tracks.last().id
+                var view = apply(Commands.addClip(id, trackId, _ui.value.position, ripple = false))
+                val clipId = view.createdId
+                if (clipId != null) {
+                    if (kotlin.math.abs(item.initialScale - 1.0) > 1e-3) {
+                        view = apply(Commands.setClipTransform(clipId, scale = item.initialScale, offsetX = 0.0, offsetY = 0.0, rotation = 0.0))
+                    }
+                    _ui.update { it.copy(selected = clipId) }
+                }
+                view
+            } finally {
+                app.media.setPaused(false)
+            }
+        }
+    }
+
     fun importOverlay(uris: List<Uri>) {
         if (uris.isEmpty()) return
         change(t(R.string.phoneEditor_overlay)) {
@@ -1598,6 +1758,261 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     fun dismissMessage() = _ui.update { it.copy(message = null) }
+    fun dismissExportedBundle() = _ui.update { it.copy(exportedBundle = null) }
+
+    // ── Color Studio (Lumetri + DaVinci single-pass WGSL) ──
+
+    /** Loads the selected clip's Color Studio parameters and saved preset library. */
+    fun loadColorStudio() {
+        val clip = selectedClip() ?: return
+        viewModelScope.launch {
+            try {
+                val grade = api.colorGetGrade(path, clip.id)
+                val presets = api.colorPresetList()
+                _ui.update { it.copy(colorGrade = grade, colorPresets = presets, colorScopes = null) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "loadColorStudio failed", error)
+            }
+        }
+    }
+
+    /** Applies [params] onto the selected clip's single-pass `concat.color-studio` shader. */
+    fun updateColorGrade(params: ColorGradeParams) {
+        val clip = selectedClip() ?: return
+        _ui.update { it.copy(colorGrade = params) }
+        viewModelScope.launch {
+            edits.withLock {
+                try {
+                    val view = api.colorSetGrade(path, clip.id, params)
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { it.copy(view = view, saveState = SaveState.Unsaved) }
+                    saveSoon()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "colorSetGrade failed", error)
+                    say(error.message ?: t(R.string.colorStudio_failed))
+                }
+            }
+        }
+    }
+
+    /** Copies a picked reference photo into `<project>/media/color/` and runs Color Match on CPU. */
+    fun importColorReference(uri: Uri?) {
+        if (uri == null) return
+        val clip = selectedClip() ?: return
+        viewModelScope.launch {
+            _ui.update { it.copy(colorBusy = true) }
+            try {
+                val dest = withContext(Dispatchers.IO) {
+                    copyUriToColorDir(uri, prefix = "ref", fallbackExt = "jpg")
+                }
+                val current = _ui.value.colorGrade
+                val matched = api.colorMatch(
+                    path = path,
+                    clipId = clip.id,
+                    refImagePath = dest.absolutePath,
+                    timestamp = _ui.value.position,
+                    matchStrength = current.matchStrength,
+                    skinProtect = current.skinProtect,
+                ).copy(splitCompare = current.splitCompare, lutPath = current.lutPath, lutStrength = current.lutStrength)
+                _ui.update { it.copy(colorGrade = matched, colorBusy = false) }
+                updateColorGrade(matched)
+                say(t(R.string.colorStudio_matched))
+            } catch (error: CancellationException) {
+                _ui.update { it.copy(colorBusy = false) }
+                throw error
+            } catch (error: Exception) {
+                _ui.update { it.copy(colorBusy = false) }
+                say(error.message ?: t(R.string.colorStudio_failed))
+            }
+        }
+    }
+
+    /** Re-runs CPU Color Match against the current reference image with [strength] and [skinProtect]. */
+    fun applyColorMatch(strength: Double, skinProtect: Boolean) {
+        val clip = selectedClip() ?: return
+        val refPath = _ui.value.colorGrade.refImagePath ?: return
+        viewModelScope.launch {
+            _ui.update { it.copy(colorBusy = true) }
+            try {
+                val current = _ui.value.colorGrade
+                val matched = api.colorMatch(
+                    path = path,
+                    clipId = clip.id,
+                    refImagePath = refPath,
+                    timestamp = _ui.value.position,
+                    matchStrength = strength,
+                    skinProtect = skinProtect,
+                ).copy(splitCompare = current.splitCompare, lutPath = current.lutPath, lutStrength = current.lutStrength)
+                _ui.update { it.copy(colorGrade = matched, colorBusy = false) }
+                updateColorGrade(matched)
+            } catch (error: CancellationException) {
+                _ui.update { it.copy(colorBusy = false) }
+                throw error
+            } catch (error: Exception) {
+                _ui.update { it.copy(colorBusy = false) }
+                say(error.message ?: t(R.string.colorStudio_failed))
+            }
+        }
+    }
+
+    /** Copies a picked `.cube` 3D LUT file into `<project>/media/color/` and activates it in the shader. */
+    fun importCubeLut(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            try {
+                val dest = withContext(Dispatchers.IO) {
+                    copyUriToColorDir(uri, prefix = "lut", fallbackExt = "cube")
+                }
+                val next = _ui.value.colorGrade.copy(lutPath = dest.absolutePath, lutStrength = 100.0)
+                updateColorGrade(next)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                say(error.message ?: t(R.string.colorStudio_failed))
+            }
+        }
+    }
+
+    /** Computes lightweight CPU RGB Histogram & Luma Waveform scopes for the active clip. */
+    fun refreshColorScopes() {
+        val clip = selectedClip() ?: return
+        viewModelScope.launch {
+            try {
+                val scopes = api.colorScopes(path, clip.id, _ui.value.position)
+                _ui.update { it.copy(colorScopes = scopes) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "colorScopes failed", error)
+            }
+        }
+    }
+
+    fun saveColorPreset(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                api.colorPresetSave(clean, _ui.value.colorGrade)
+                val presets = api.colorPresetList()
+                _ui.update { it.copy(colorPresets = presets) }
+                say(t(R.string.colorStudio_presetSaved, clean))
+            } catch (error: Exception) {
+                say(error.message ?: t(R.string.colorStudio_failed))
+            }
+        }
+    }
+
+    fun applyColorPreset(preset: ColorPreset) {
+        updateColorGrade(preset.params)
+    }
+
+    fun deleteColorPreset(name: String) {
+        viewModelScope.launch {
+            try {
+                api.colorPresetDelete(name)
+                val presets = api.colorPresetList()
+                _ui.update { it.copy(colorPresets = presets) }
+            } catch (error: Exception) {
+                say(error.message ?: t(R.string.colorStudio_failed))
+            }
+        }
+    }
+
+    fun resetColorGrade() {
+        updateColorGrade(ColorGradeParams())
+    }
+
+    private fun copyUriToColorDir(uri: Uri, prefix: String, fallbackExt: String): File {
+        val resolver = getApplication<Application>().contentResolver
+        var displayName = ""
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) displayName = c.getString(0) ?: ""
+        }
+        val ext = displayName.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,6}")) } ?: fallbackExt
+        val dir = File(File(path, "media"), "color").apply { mkdirs() }
+        val dest = File(dir, "${prefix}_${System.currentTimeMillis()}.$ext")
+        val input = resolver.openInputStream(uri) ?: throw IOException("Could not read selected file")
+        input.use { stream ->
+            dest.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                }
+                out.flush()
+            }
+        }
+        return dest
+    }
+
+    // ── Portable .cuncat Project Bundle Export from inside the Editor ──
+
+    /** Saves current edits first, then packages the project + all media into a portable `.cuncat` bundle. */
+    fun exportProjectBundle() {
+        viewModelScope.launch {
+            _ui.update { it.copy(colorBusy = true) }
+            try {
+                withContext(Dispatchers.IO) {
+                    saveMutex.withLock {
+                        api.save(path)
+                        writeCard(withThumbnail = true)
+                    }
+                }
+                val projectName = _ui.value.view?.name?.trim()?.ifEmpty { "project" } ?: "project"
+                val safeName = projectName.replace(Regex("[^A-Za-z0-9 _.-]"), "_")
+                val dir = File(getApplication<Application>().cacheDir, "bundles").apply { mkdirs() }
+                val outFile = File(dir, "$safeName.cuncat")
+                api.exportProjectBundle(path, outFile.absolutePath)
+                _ui.update {
+                    it.copy(
+                        colorBusy = false,
+                        saveState = SaveState.Saved,
+                        lastSavedAt = System.currentTimeMillis(),
+                        exportedBundle = outFile to "$safeName.cuncat",
+                    )
+                }
+            } catch (error: CancellationException) {
+                _ui.update { it.copy(colorBusy = false) }
+                throw error
+            } catch (error: Exception) {
+                _ui.update { it.copy(colorBusy = false) }
+                say(error.message ?: t(R.string.bundle_exportFailed))
+            }
+        }
+    }
+
+    /** Streams the staged `.cuncat` file into a SAF destination URI chosen by the user. */
+    fun saveExportedBundleToUri(source: File, destUri: Uri) {
+        viewModelScope.launch {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                withContext(Dispatchers.IO) {
+                    val out = resolver.openOutputStream(destUri) ?: throw IOException("Could not open destination")
+                    out.use { output ->
+                        source.inputStream().use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                _ui.update { it.copy(exportedBundle = null) }
+                say(t(R.string.bundle_saved))
+            } catch (error: Exception) {
+                say(error.message ?: t(R.string.bundle_exportFailed))
+            }
+        }
+    }
     private fun t(@StringRes id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
     private fun say(message: String) = _ui.update { it.copy(message = message) }
     private fun selectedClip() = _ui.value.view?.clip(_ui.value.selected)

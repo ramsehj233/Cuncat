@@ -151,12 +151,13 @@ impl Model {
         builder = builder
             .with_execution_providers(providers)
             .map_err(|error| format!("onnx runtime: {error}"))?;
-        // Every core on one frame at a time: the models are convolutional
-        // and a frame fills a machine on its own.
+        // Every core on one frame at a time on desktop; on Android cap at 4
+        // threads so inference stays fast without starving the UI/decoder.
+        let max_threads = if cfg!(target_os = "android") { 4 } else { 8 };
         let threads = std::thread::available_parallelism()
             .map(|count| count.get())
             .unwrap_or(1)
-            .clamp(1, 8);
+            .clamp(1, max_threads);
         builder = builder
             .with_intra_threads(threads)
             .map_err(|error| format!("onnx runtime: {error}"))?;
@@ -252,15 +253,14 @@ fn fixed_accelerators() -> Vec<ort::ep::ExecutionProviderDispatch> {
     }
 }
 
-#[cfg(target_os = "android")]
-fn platform_accelerator() -> Option<ort::ep::ExecutionProviderDispatch> {
-    Some(ort::ep::NNAPI::default().build())
-}
-
+// Not NNAPI on Android: dynamic-shape recurrent matting models (RVM / IS-Net)
+// hang or fail during graph compilation on MediaTek/Mali NNAPI drivers (e.g.
+// POCO M4 Pro Helio G96), stalling background removal at 0%. Multi-threaded
+// CPU execution runs reliably across every Android SoC without hanging.
 // Not DirectML on Windows: the bundle ships Microsoft's CPU build of the
 // runtime, which has no DirectML, and asking it for one crashed the second
 // session a process opened - an object cutout after a person one (#399).
-#[cfg(not(any(target_vendor = "apple", target_os = "android")))]
+#[cfg(not(target_vendor = "apple"))]
 fn platform_accelerator() -> Option<ort::ep::ExecutionProviderDispatch> {
     None
 }

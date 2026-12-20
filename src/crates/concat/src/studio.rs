@@ -70,6 +70,7 @@ mod masks;
 use masking::{MaskFrame, MaskGrip};
 mod bin;
 mod chains;
+mod color_studio;
 mod consolidate;
 #[cfg(test)]
 mod copy_tests;
@@ -1105,6 +1106,8 @@ pub struct Studio {
     autosave: slint::Timer,
     /// The user's saved template bundles, loaded at startup and after saves.
     saved_templates: Vec<concat_host::templates::TemplateInfo>,
+    /// Desktop Color Grading & Color Match Studio inspector state.
+    pub color_studio: color_studio::ColorStudioUi,
 
     // ── the bin ──
     pub media: crate::panes::media_bin::MediaBin,
@@ -3034,6 +3037,7 @@ impl Studio {
         let recents = projects::recents(&host.dirs.config);
         let text_presets = presets::all(&host.dirs);
         let saved_templates = templates::list(&host.dirs.config);
+        let color_presets = concat_host::color_studio::list_color_presets(&host.dirs.data);
         // The new-project sheet at the default folder for now; the folder
         // the last project went in takes its place once it is found to be
         // there, off this thread (see `start::offer_remembered_folder`).
@@ -3048,6 +3052,10 @@ impl Studio {
             dirty: false,
             autosave: slint::Timer::default(),
             saved_templates,
+            color_studio: color_studio::ColorStudioUi {
+                presets: color_presets,
+                ..color_studio::ColorStudioUi::default()
+            },
             media: crate::panes::media_bin::MediaBin::default(),
             peaks: HashMap::new(),
             beats: HashMap::new(),

@@ -8,6 +8,8 @@
 //! it, so the reference cannot drift from the build it describes.
 
 use crate::message::EditorView;
+use concat_host::bundle::BundleReport;
+use concat_host::color_studio::{ColorGradeParams, ColorPreset, ColorScopes};
 use concat_host::{ProjectInfo, media::MediaSummary, templates::TemplateInfo};
 use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
@@ -79,10 +81,11 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "captions.import"
         | "clips.freeze"
         | "clips.replace"
-        | "clips.useReversed" => of::<EditorView>(generator),
+        | "clips.useReversed"
+        | "color.setGrade" => of::<EditorView>(generator),
         "project.close" | "project.save" | "export.cancel" | "captions.cancel"
         | "models.delete" | "speech.cancel" | "reverse.cancel"
-        | "stabilize.cancel" | "cutout.cancel" => of::<Done>(generator),
+        | "stabilize.cancel" | "cutout.cancel" | "color.presetDelete" => of::<Done>(generator),
         "project.list" => of::<Vec<ProjectInfo>>(generator),
         "project.document" => json!({
             "type": "object",
@@ -110,6 +113,12 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "media.filmstrip" => of::<Picture>(generator),
         "media.peaks" => of::<PeaksInfo>(generator),
         "export.status" => of::<JobStatus>(generator),
+        "color.match" | "color.getGrade" => of::<ColorGradeParams>(generator),
+        "color.scopes" => of::<ColorScopes>(generator),
+        "color.presetSave" | "color.presetLoad" => of::<ColorPreset>(generator),
+        "color.presetList" => of::<Vec<ColorPreset>>(generator),
+        "project.exportBundle" => of::<BundleReport>(generator),
+        "project.importBundle" => of::<ProjectInfo>(generator),
         "preview.frame" => json!({
             "description": "The file written when the request names an `output`; the picture itself when it does not.",
             "oneOf": [of::<Written>(generator), of::<Picture>(generator)]

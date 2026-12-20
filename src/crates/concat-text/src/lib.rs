@@ -386,7 +386,7 @@ const BUNDLED: [&[u8]; 5] = [
 /// (regular) weight: fontdb sets no variation axes. Kosugi Maru carries
 /// Japanese, Secular One and Rubik Scribble Hebrew. The window registers the
 /// same bytes for its preset cards (concat's fonts.rs).
-pub const BASE_FONTS: [&[u8]; 123] = [
+pub const BASE_FONTS: [&[u8]; 143] = [
     include_bytes!("../fonts/Inter-Regular.ttf"),
     include_bytes!("../fonts/Inter-SemiBold.ttf"),
     include_bytes!("../fonts/Inter-Bold.ttf"),
@@ -511,6 +511,27 @@ pub const BASE_FONTS: [&[u8]; 123] = [
     include_bytes!("../fonts/WorkSans-Regular.ttf"),
     include_bytes!("../fonts/Yellowtail-Regular.ttf"),
     include_bytes!("../fonts/YesevaOne-Regular.ttf"),
+    // 20 additional top display, editorial & modern sans Google Fonts (SIL OFL)
+    include_bytes!("../fonts/PlusJakartaSans-Bold.ttf"),
+    include_bytes!("../fonts/Sora-Bold.ttf"),
+    include_bytes!("../fonts/Manrope-Bold.ttf"),
+    include_bytes!("../fonts/Urbanist-Bold.ttf"),
+    include_bytes!("../fonts/Lexend-Bold.ttf"),
+    include_bytes!("../fonts/DMSans-Bold.ttf"),
+    include_bytes!("../fonts/Figtree-Bold.ttf"),
+    include_bytes!("../fonts/Jost-Bold.ttf"),
+    include_bytes!("../fonts/Unbounded-Bold.ttf"),
+    include_bytes!("../fonts/BricolageGrotesque-Bold.ttf"),
+    include_bytes!("../fonts/CormorantGaramond-Bold.ttf"),
+    include_bytes!("../fonts/BodoniModa-Bold.ttf"),
+    include_bytes!("../fonts/Fraunces-Bold.ttf"),
+    include_bytes!("../fonts/InstrumentSerif-Regular.ttf"),
+    include_bytes!("../fonts/YoungSerif-Regular.ttf"),
+    include_bytes!("../fonts/PlayfairDisplaySC-Bold.ttf"),
+    include_bytes!("../fonts/BowlbyOneSC-Regular.ttf"),
+    include_bytes!("../fonts/BungeeShade-Regular.ttf"),
+    include_bytes!("../fonts/ChakraPetch-Bold.ttf"),
+    include_bytes!("../fonts/Teko-Bold.ttf"),
 ];
 
 /// Noto Sans CJK SC, cut to GB 2312, Big5 level 1, JIS X 0208, KS X 1001's

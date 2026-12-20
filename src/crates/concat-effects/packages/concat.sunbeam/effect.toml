@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.sunbeam"
+name = "Sunbeam"
+kind = "effect"
+category = "Light"
+shelves = ["Featured"]
+order = 4
+intensity = "amount"
+description = "Warm diagonal morning sunbeams streaming across the frame with soft golden haze."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 75
+animate = true
+
+[[param]]
+key = "light_x"
+label = "Light X"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 18
+animate = true
+
+[[param]]
+key = "light_y"
+label = "Light Y"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 12
+animate = true
+
+[[param]]
+key = "angle"
+label = "Light Direction"
+unit = "°"
+min = 0
+max = 360
+step = 1
+default = 42
+animate = true
+
+[[param]]
+key = "spread"
+label = "Spread"
+unit = "%"
+min = 10
+max = 100
+step = 1
+default = 55
+animate = true
+
+[[param]]
+key = "warmth"
+label = "Warmth"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 82
+
+[wgsl]
+entry = "effect.wgsl"

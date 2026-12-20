@@ -211,7 +211,8 @@ class ConcatApi(val engine: EngineBridge) {
     suspend fun clipsCutoutAnalyse(path: String): String =
         (request(method("clips.cutoutAnalyse").put("path", path)) as JSONObject).getString("job")
 
-    suspend fun cutoutCancel(job: String) = request(method("cutout.cancel").put("job", job))
+    /** `cutout.cancel`: cancels an in-flight background removal analysis job (empty job cancels active cutout). */
+    suspend fun cutoutCancel(job: String = "") = request(method("cutout.cancel").put("job", job))
 
     /** `clips.bounds`: each title's and shape's painted block, by clip id. */
     suspend fun bounds(path: String): Map<String, ClipBounds> =
@@ -309,6 +310,73 @@ class ConcatApi(val engine: EngineBridge) {
     )
 
     suspend fun reverseCancel(job: String) = request(method("reverse.cancel").put("job", job))
+
+    // -- Color Studio (Lumetri + DaVinci Resolve single-pass WGSL) --
+
+    /** `color.match`: analyzes [refImagePath] vs [clipId] at [timestamp] on CPU and returns matched params. */
+    suspend fun colorMatch(
+        path: String,
+        clipId: String,
+        refImagePath: String,
+        timestamp: Double,
+        matchStrength: Double = 1.0,
+        skinProtect: Boolean = true,
+    ): ColorGradeParams = ColorGradeParams.from(
+        request(
+            method("color.match")
+                .put("path", path)
+                .put("clipId", clipId)
+                .put("refImagePath", refImagePath)
+                .put("timestamp", timestamp)
+                .put("matchStrength", matchStrength)
+                .put("skinProtect", skinProtect),
+        ) as JSONObject,
+    )
+
+    /** `color.getGrade`: reads the clip's current Color Studio parameters. */
+    suspend fun colorGetGrade(path: String, clipId: String): ColorGradeParams = ColorGradeParams.from(
+        request(method("color.getGrade").put("path", path).put("clipId", clipId)) as JSONObject,
+    )
+
+    /** `color.setGrade`: writes the full [params] onto the clip's single-pass `concat.color-studio` shader. */
+    suspend fun colorSetGrade(path: String, clipId: String, params: ColorGradeParams): ProjectView = view(
+        method("color.setGrade").put("path", path).put("clipId", clipId).put("params", params.toJson()),
+    )
+
+    /** `color.scopes`: computes lightweight CPU RGB Histogram & Luma Waveform scopes. */
+    suspend fun colorScopes(path: String, clipId: String, timestamp: Double): ColorScopes = ColorScopes.from(
+        request(method("color.scopes").put("path", path).put("clipId", clipId).put("timestamp", timestamp)) as JSONObject,
+    )
+
+    /** `color.presetSave`: persists a named Color Studio preset to disk. */
+    suspend fun colorPresetSave(name: String, params: ColorGradeParams): ColorPreset = ColorPreset.from(
+        request(method("color.presetSave").put("name", name).put("params", params.toJson())) as JSONObject,
+    )
+
+    /** `color.presetLoad`: loads one named Color Studio preset. */
+    suspend fun colorPresetLoad(name: String): ColorPreset = ColorPreset.from(
+        request(method("color.presetLoad").put("name", name)) as JSONObject,
+    )
+
+    /** `color.presetList`: lists all saved Color Studio presets. */
+    suspend fun colorPresetList(): List<ColorPreset> =
+        (request(method("color.presetList")) as? JSONArray)?.objects()?.map(ColorPreset::from) ?: emptyList()
+
+    /** `color.presetDelete`: removes a named Color Studio preset. */
+    suspend fun colorPresetDelete(name: String) =
+        request(method("color.presetDelete").put("name", name))
+
+    // -- Portable .cuncat Project Bundles --
+
+    /** `project.exportBundle`: packages the project folder + all media into a portable `.cuncat` ZIP archive. */
+    suspend fun exportProjectBundle(path: String, output: String): BundleReport = BundleReport.from(
+        request(method("project.exportBundle").put("path", path).put("output", output)) as JSONObject,
+    )
+
+    /** `project.importBundle`: extracts a portable `.cuncat` archive under [location] and returns the new project info. */
+    suspend fun importProjectBundle(bundle: String, location: String): ProjectInfo = ProjectInfo.from(
+        request(method("project.importBundle").put("bundle", bundle).put("location", location)) as JSONObject,
+    )
 
     private fun method(name: String) = JSONObject().put("method", name)
 
@@ -446,6 +514,12 @@ object Commands {
     /** Sets or removes AI background removal cutout on a clip. */
     fun setClipCutout(clipId: String, cutout: JSONObject?) =
         op("setClipCutout").put("clipId", clipId).put("cutout", cutout ?: JSONObject.NULL)
+
+    /** Extracts a video clip's audio stream onto its own audio track while keeping exact timeline sync. */
+    fun detachAudio(clipId: String) = op("detachAudio").put("clipId", clipId)
+
+    /** Reattaches previously detached audio back onto its parent video clip. */
+    fun reattachAudio(clipId: String) = op("reattachAudio").put("clipId", clipId)
 
     /** A title's style: the document's `TextStyle`; fields left out take its defaults. */
     fun textStyle(content: String, fontSize: Double, color: String, base: JSONObject? = null, fontWeight: Double? = null): JSONObject =

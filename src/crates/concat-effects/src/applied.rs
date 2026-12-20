@@ -34,6 +34,8 @@ pub struct AppliedFilter {
     pub enabled: bool,
     /// Each keyed knob's keys, in order of `at`.
     pub keys: BTreeMap<String, Vec<ParamKey>>,
+    /// Optional external `.cube` 3D LUT file path (e.g. chosen in Color Studio).
+    pub lut: Option<String>,
 }
 
 impl AppliedFilter {
@@ -44,6 +46,7 @@ impl AppliedFilter {
             params: BTreeMap::new(),
             enabled: true,
             keys: BTreeMap::new(),
+            lut: None,
         }
     }
 

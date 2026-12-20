@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.carmel"
+name = "Carmel"
+kind = "filter"
+category = "Portrait"
+order = 12
+intensity = "amount"
+aliases = ["carmel"]
+description = "Warm creamy caramel film grade with silky golden midtones and gentle matte blacks."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.vintage-kodak"
+name = "Kodak Gold"
+kind = "filter"
+category = "Film"
+order = 12
+intensity = "amount"
+aliases = ["vintage-kodak"]
+description = "Iconic warm golden 35mm film stock with rich amber highlights and organic texture."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

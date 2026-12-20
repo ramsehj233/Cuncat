@@ -76,6 +76,11 @@ import {
     ChainChoiceData,
     TransitionChoiceData,
 } from "inspector/clip-inspector.slint";
+import {
+    ColorScopesState,
+    ColorStudio,
+    ColorStudioState,
+} from "inspector/color-studio.slint";
 import { ParamFormat } from "inspector/controls.slint";
 import { SpeedRamp } from "inspector/speed-ramp.slint";
 import { ToastData, ToastLayer } from "primitives/toast.slint";
@@ -123,6 +128,9 @@ export {
     Theme,
     Bezier,
     Editor,
+    ColorStudio,
+    ColorStudioState,
+    ColorScopesState,
     I18n,
     AppliedEntryData,
     AppliedParamData,
@@ -297,6 +305,8 @@ export component App inherits Window {
     callback start-open();
     /// Make a project of a CapCut draft (#477).
     callback start-import-capcut();
+    /// Import a portable `.cuncat` project bundle.
+    callback start-import-bundle();
     callback start-open-recent(path: string);
     callback start-forget-recent(path: string);
     callback start-reveal-recent(path: string);
@@ -445,6 +455,7 @@ export component App inherits Window {
 
     callback open-settings();
     callback save-clicked();
+    callback export-bundle-clicked();
     callback export-clicked();
 
     /// The project sheet, opened from the Details panel.
@@ -800,6 +811,7 @@ export component App inherits Window {
                 }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 save-clicked => { root.save-clicked(); }
+                export-bundle-clicked => { root.export-bundle-clicked(); }
                 export-clicked => { root.export-clicked(); }
             }
 
@@ -816,6 +828,7 @@ export component App inherits Window {
                 compose => { root.start-compose(); }
                 open => { root.start-open(); }
                 import-capcut => { root.start-import-capcut(); }
+                import-bundle => { root.start-import-bundle(); }
                 open-settings => { root.open-settings(); }
                 open-recent(path) => { root.start-open-recent(path); }
                 forget-recent(path) => { root.start-forget-recent(path); }

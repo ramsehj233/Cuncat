@@ -677,6 +677,73 @@ impl Api {
                     None => Ok(Reply::Picture(self.picture(&path, time, size)?)),
                 }
             }
+            Request::ColorMatch {
+                path,
+                clip_id,
+                ref_image_path,
+                timestamp,
+                match_strength,
+                skin_protect,
+            } => Ok(Reply::ColorGrade(Box::new(self.analyze_color_match(
+                &path,
+                &clip_id,
+                &ref_image_path,
+                timestamp,
+                match_strength,
+                skin_protect,
+            )?))),
+            Request::ColorGetGrade { path, clip_id } => Ok(Reply::ColorGrade(Box::new(
+                self.get_color_grade(&path, &clip_id)?,
+            ))),
+            Request::ColorSetGrade {
+                path,
+                clip_id,
+                params,
+            } => view(self.set_color_grade(&path, &clip_id, &params)?),
+            Request::ColorScopes {
+                path,
+                clip_id,
+                timestamp,
+            } => Ok(Reply::ColorScopes(Box::new(self.get_color_scopes(
+                &path, &clip_id, timestamp,
+            )?))),
+            Request::ColorPresetSave { name, params } => Ok(Reply::ColorPreset(Box::new(
+                concat_host::color_studio::save_color_preset(&self.dirs.data, &name, &params)
+                    .map_err(ApiError::failed)?,
+            ))),
+            Request::ColorPresetLoad { name } => Ok(Reply::ColorPreset(Box::new(
+                concat_host::color_studio::load_color_preset(&self.dirs.data, &name)
+                    .map_err(ApiError::failed)?,
+            ))),
+            Request::ColorPresetList => Ok(Reply::ColorPresets(
+                concat_host::color_studio::list_color_presets(&self.dirs.data),
+            )),
+            Request::ColorPresetDelete { name } => {
+                concat_host::color_studio::delete_color_preset(&self.dirs.data, &name)
+                    .map_err(ApiError::failed)?;
+                Ok(Reply::Done(Done {}))
+            }
+            Request::ProjectExportBundle { path, output } => {
+                // Save open session first so the bundled project.json holds the latest edits.
+                if self.sessions.contains_key(&key_of(&path)) {
+                    self.save(&path, None)?;
+                }
+                let report = concat_host::bundle::export_bundle(
+                    std::path::Path::new(&path),
+                    std::path::Path::new(&output),
+                )
+                .map_err(ApiError::failed)?;
+                Ok(Reply::BundleExported(report))
+            }
+            Request::ProjectImportBundle { bundle, location } => {
+                let info = concat_host::bundle::import_bundle(
+                    std::path::Path::new(&bundle),
+                    std::path::Path::new(&location),
+                    &self.dirs.config,
+                )
+                .map_err(ApiError::failed)?;
+                Ok(Reply::Project(info))
+            }
         }
     }
 
@@ -2019,24 +2086,51 @@ impl Api {
         self.background(started, "cutout", move || {
             for (media_id, request) in &masks {
                 let mut last = -1.0f32;
-                let outcome = cutouts.analyse(request, &mut |progress| {
-                    let (fetching, fraction) = match progress {
-                        cutout::Progress::Fetching { received, total } => {
-                            (true, received as f32 / total.max(1) as f32)
-                        }
-                        cutout::Progress::Analysing(fraction) => (false, fraction),
-                    };
-                    if fetching || fraction - last >= 0.01 || fraction >= 1.0 {
-                        last = fraction;
-                        events(Event::CutoutProgress {
-                            job: job.clone(),
-                            path: project_path.clone(),
-                            media_id: media_id.clone(),
-                            fetching,
-                            fraction,
-                        });
-                    }
+                let mut last_fetching: Option<bool> = None;
+                events(Event::CutoutProgress {
+                    job: job.clone(),
+                    path: project_path.clone(),
+                    media_id: media_id.clone(),
+                    fetching: false,
+                    fraction: 0.0,
                 });
+                let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    cutouts.analyse(request, &mut |progress| {
+                        let (fetching, fraction) = match progress {
+                            cutout::Progress::Fetching { received, total } => {
+                                (true, (received as f32 / total.max(1) as f32).clamp(0.0, 1.0))
+                            }
+                            cutout::Progress::Analysing(fraction) => {
+                                (false, fraction.clamp(0.0, 1.0))
+                            }
+                        };
+                        let switched = last_fetching != Some(fetching);
+                        if switched || fetching || fraction - last >= 0.01 || fraction >= 1.0 {
+                            last_fetching = Some(fetching);
+                            last = fraction;
+                            events(Event::CutoutProgress {
+                                job: job.clone(),
+                                path: project_path.clone(),
+                                media_id: media_id.clone(),
+                                fetching,
+                                fraction,
+                            });
+                        }
+                    })
+                })) {
+                    Ok(outcome) => outcome,
+                    Err(payload) => {
+                        let message = if let Some(text) = payload.downcast_ref::<&str>() {
+                            (*text).to_owned()
+                        } else if let Some(text) = payload.downcast_ref::<String>() {
+                            text.clone()
+                        } else {
+                            "Unexpected internal error during background removal".to_owned()
+                        };
+                        eprintln!("cutout job {job} panicked (caught): {message}");
+                        Err(Halt::Failed(message))
+                    }
+                };
                 if let Err(halt) = outcome {
                     return Event::CutoutFailed {
                         job,
@@ -2056,7 +2150,10 @@ impl Api {
     /// [`Request::CutoutCancel`].
     fn cancel_cutout(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
+        if !job.is_empty()
+            && !self.jobs.running.iter().any(|(name, _)| name == job)
+            && !self.cutouts.is_busy()
+        {
             return Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no job {job} is running"),
@@ -2064,6 +2161,99 @@ impl Api {
         }
         self.cutouts.cancel();
         Ok(())
+    }
+
+    /// [`Request::ColorMatch`]: analyses a reference image against a clip frame
+    /// on the CPU and returns automatic Lumetri + 3-Way Wheel grading parameters.
+    fn analyze_color_match(
+        &self,
+        path: &str,
+        clip_id: &str,
+        ref_image_path: &str,
+        timestamp: f64,
+        match_strength: f64,
+        skin_protect: bool,
+    ) -> Result<concat_host::color_studio::ColorGradeParams, ApiError> {
+        let doc = self.session(path)?.document();
+        let clip = facts(&doc, clip_id)?;
+        let media = clip
+            .media
+            .as_ref()
+            .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no picture file")))?;
+        let local = (timestamp - clip.start).max(0.0);
+        let source_at = clip.source_start + local * clip.speed.max(0.01);
+        concat_host::color_studio::analyze_color_match(
+            ref_image_path,
+            &media.path,
+            source_at,
+            match_strength,
+            skin_protect,
+        )
+        .map_err(ApiError::failed)
+    }
+
+    /// [`Request::ColorGetGrade`]: reads the clip's current Color Studio grade.
+    fn get_color_grade(
+        &self,
+        path: &str,
+        clip_id: &str,
+    ) -> Result<concat_host::color_studio::ColorGradeParams, ApiError> {
+        let doc = self.session(path)?.document();
+        let id: ItemId = clip_id
+            .parse()
+            .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+        let item = doc
+            .items
+            .get(id)
+            .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+        Ok(concat_host::color_studio::ColorGradeParams::from_item(item))
+    }
+
+    /// [`Request::ColorSetGrade`]: writes a full Color Studio grade onto `clip_id`.
+    fn set_color_grade(
+        &mut self,
+        path: &str,
+        clip_id: &str,
+        params: &concat_host::color_studio::ColorGradeParams,
+    ) -> Result<EditorView, ApiError> {
+        let command = {
+            let doc = self.session(path)?.document();
+            let id: ItemId = clip_id
+                .parse()
+                .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            let item = doc
+                .items
+                .get(id)
+                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            params.set_grade_command(id, item)
+        };
+        self.apply_doc(path, command)
+    }
+
+    /// [`Request::ColorScopes`]: computes lightweight CPU RGB Histogram & Luma Waveform.
+    fn get_color_scopes(
+        &self,
+        path: &str,
+        clip_id: &str,
+        timestamp: f64,
+    ) -> Result<concat_host::color_studio::ColorScopes, ApiError> {
+        let doc = self.session(path)?.document();
+        let clip = facts(&doc, clip_id)?;
+        let media = clip
+            .media
+            .as_ref()
+            .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no picture file")))?;
+        let id: ItemId = clip_id
+            .parse()
+            .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+        let grade = doc
+            .items
+            .get(id)
+            .map(|item| concat_host::color_studio::ColorGradeParams::from_item(item.as_ref()));
+        let local = (timestamp - clip.start).max(0.0);
+        let source_at = clip.source_start + local * clip.speed.max(0.01);
+        concat_host::color_studio::compute_color_scopes(&media.path, source_at, grade.as_ref())
+            .map_err(ApiError::failed)
     }
 
     /// [`Request::CaptionsCancel`].

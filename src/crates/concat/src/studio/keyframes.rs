@@ -2597,6 +2597,20 @@ impl Studio {
                     "",
                     true,
                 ),
+                row(
+                    "export-bundle",
+                    t("bundle.export"),
+                    Glyph::Export,
+                    "",
+                    true,
+                ),
+                row(
+                    "import-bundle",
+                    t("bundle.import"),
+                    Glyph::Import,
+                    "",
+                    true,
+                ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
                 row(
                     "clear-cache",

@@ -316,6 +316,70 @@ impl Studio {
         );
     }
 
+    /// Exports the open project and all referenced media into a portable
+    /// `.cuncat` archive using a native Save File dialog and streaming I/O.
+    pub fn export_bundle(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let pending = session.prepare_save(None);
+        self.dirty = false;
+        let project_dir = pending.folder.clone();
+        let default_dir = project_dir
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from(&self.start.location));
+        let safe_stem: String = self
+            .project_name
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let file_name = if safe_stem.is_empty() {
+            "project.cuncat".to_owned()
+        } else {
+            format!("{safe_stem}.cuncat")
+        };
+        let title = t("bundle.export");
+        crate::host::after_dialog(
+            move || {
+                crate::platform::save_file(
+                    &title,
+                    &default_dir,
+                    &file_name,
+                    ("Cuncat Project", &["cuncat"]),
+                )
+            },
+            move |studio, _, _, mut dest| {
+                if dest.extension().is_none() {
+                    dest.set_extension("cuncat");
+                }
+                studio.notify(&t("bundle.exporting"), false);
+                spawn_long(
+                    move || {
+                        concat_host::session::write_save(&pending)?;
+                        concat_host::bundle::export_bundle(&project_dir, &dest)
+                    },
+                    |studio, _, _, result| match result {
+                        Ok(report) => {
+                            studio.notify(&tf("bundle.exported", &[&report.files]), false);
+                        }
+                        Err(error) => {
+                            log::error!("bundle: export failed: {error}");
+                            studio.notify(&error, true);
+                        }
+                    },
+                );
+            },
+        );
+    }
+
     /// Whether a sheet covers the editor - Export, Settings, the project
     /// sheet, a relink, a question or the Voices shelf's New voice - so
     /// the editor's keys are not its own. The tool cards are not sheets:

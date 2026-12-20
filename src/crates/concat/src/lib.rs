@@ -1018,6 +1018,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_start_import_capcut(on_window!(|state| {
         state.handle(Msg::Start(StartMsg::ImportCapcut));
     }));
+    app.on_start_import_bundle(on_window!(|state| {
+        state.handle(Msg::Start(StartMsg::ImportBundle));
+    }));
     app.on_start_open_recent(on_window!(|state, path: SharedString| {
         state.handle(Msg::Start(StartMsg::OpenRecent(path.to_string())));
     }));
@@ -1199,6 +1202,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_text_style_apply_all(on_window!(|state| {
         state.apply_title_style_to_all();
     }));
+    editor.on_text_set_perspective(on_window!(
+        |state, pitch: f32, yaw: f32, roll: f32, depth: f32, zoom: f32| {
+            state.set_selected_perspective(pitch, yaw, roll, depth, zoom);
+        }
+    ));
     editor.on_import_font(|| {
         Shell::with(|shell, _| {
             if shell.studio.borrow().session.is_none() {
@@ -1665,6 +1673,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // own once the control's moves pause; see `Studio::clip_commit`.
     editor.on_clip_commit(on_lanes!(|state| {
         state.clip_commit();
+    }));
+    editor.on_detach_audio(on_lanes!(|state| {
+        state.detach_selected_audio();
     }));
 
     // ── the chains ──
@@ -2439,11 +2450,79 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_save_clicked(on_window!(|state| {
         state.save(true);
     }));
+    app.on_export_bundle_clicked(on_window!(|state| {
+        state.export_bundle();
+    }));
     app.on_export_clicked(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Open));
     }));
     app.on_open_settings(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::Open));
+    }));
+
+    // ── Color Studio (Lumetri + DaVinci Resolve single-pass WGSL) ──
+    let color_studio = app.global::<ColorStudio>();
+    color_studio.on_set_param(on_window!(|state, key: SharedString, value: f32| {
+        state.color_studio_set_param(key.as_str(), value);
+    }));
+    color_studio.on_set_wheel(on_window!(|state, which: i32, x: f32, y: f32| {
+        state.color_studio_set_wheel(which, x, y);
+    }));
+    color_studio.on_set_wheel_luma(on_window!(|state, which: i32, luma: f32| {
+        state.color_studio_set_wheel_luma(which, luma);
+    }));
+    color_studio.on_set_skin_protect(on_window!(|state, on: bool| {
+        state.color_studio_set_skin_protect(on);
+    }));
+    color_studio.on_pick_reference(on_window!(|state| {
+        state.color_studio_pick_reference();
+    }));
+    color_studio.on_apply_match(on_window!(|state| {
+        state.color_studio_apply_match();
+    }));
+    color_studio.on_pick_lut(on_window!(|state| {
+        state.color_studio_pick_lut();
+    }));
+    color_studio.on_clear_lut(on_window!(|state| {
+        state.color_studio_clear_lut();
+    }));
+    color_studio.on_select_hsl(on_window!(|state, band: i32| {
+        state.color_studio_select_hsl(band);
+    }));
+    color_studio.on_reset_hsl(on_window!(|state, band: i32| {
+        state.color_studio_reset_hsl(band);
+    }));
+    color_studio.on_curve_point(on_window!(
+        |state, key: SharedString, index: i32, x: f32, y: f32| {
+            state.color_studio_curve_point(key.as_str(), index, x, y);
+        }
+    ));
+    color_studio.on_curve_remove(on_window!(|state, key: SharedString, index: i32| {
+        state.color_studio_curve_remove(key.as_str(), index);
+    }));
+    color_studio.on_reset_curve(on_window!(|state, key: SharedString| {
+        state.color_studio_reset_curve(key.as_str());
+    }));
+    color_studio.on_toggle_scopes(on_window!(|state| {
+        state.color_studio_toggle_scopes();
+    }));
+    color_studio.on_set_scope_mode(on_window!(|state, mode: i32| {
+        state.color_studio_set_scope_mode(mode);
+    }));
+    color_studio.on_refresh_scopes(on_window!(|state| {
+        state.color_studio_refresh_scopes();
+    }));
+    color_studio.on_save_preset(on_window!(|state, name: SharedString| {
+        state.color_studio_save_preset(name.as_str());
+    }));
+    color_studio.on_apply_preset(on_window!(|state, name: SharedString| {
+        state.color_studio_apply_preset(name.as_str());
+    }));
+    color_studio.on_delete_preset(on_window!(|state, name: SharedString| {
+        state.color_studio_delete_preset(name.as_str());
+    }));
+    color_studio.on_reset_all(on_window!(|state| {
+        state.color_studio_reset_all();
     }));
     // The theme is one bool on the Theme global, and every colour in the
     // tree is a binding away from it; it is also remembered.
@@ -2947,6 +3026,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
                         "template" => state.save_template(),
+                        "export-bundle" => state.export_bundle(),
+                        "import-bundle" => state.handle(Msg::Start(StartMsg::ImportBundle)),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),

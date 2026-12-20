@@ -1,0 +1,632 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.color-studio"
+name = "Color Studio"
+kind = "filter"
+category = "Color"
+order = 1
+description = "Professional single-pass color grading studio: Basic Lumetri correction, 4-way color wheels, RGB & Hue curves, 8-channel HSL mixer, creative finishing, 3D LUT, and before/after split compare."
+
+# ── Basic Correction (Lumetri Style) ──
+
+[[param]]
+key = "temperature"
+group = "Basic"
+label = "Temperature"
+min = 2000
+max = 11000
+default = 6500
+step = 50
+unit = "K"
+
+[[param]]
+key = "tint"
+group = "Basic"
+label = "Tint"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "exposure"
+group = "Basic"
+label = "Exposure"
+min = -3
+max = 3
+default = 0
+step = 0.05
+unit = "EV"
+
+[[param]]
+key = "contrast"
+group = "Basic"
+label = "Contrast"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "highlights"
+group = "Basic"
+label = "Highlights"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "shadows"
+group = "Basic"
+label = "Shadows"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "whites"
+group = "Basic"
+label = "Whites"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "blacks"
+group = "Basic"
+label = "Blacks"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "saturation"
+group = "Basic"
+label = "Saturation"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "vibrance"
+group = "Basic"
+label = "Vibrance"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "dehaze"
+group = "Basic"
+label = "Dehaze"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "clarity"
+group = "Basic"
+label = "Clarity"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+# ── 4 Color Wheels (Lift, Gamma, Gain, Offset) ──
+
+[[param]]
+key = "lift_r"
+group = "Wheels"
+label = "Lift R"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "lift_g"
+group = "Wheels"
+label = "Lift G"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "lift_b"
+group = "Wheels"
+label = "Lift B"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "lift_luma"
+group = "Wheels"
+label = "Lift Luma"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gamma_r"
+group = "Wheels"
+label = "Gamma R"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gamma_g"
+group = "Wheels"
+label = "Gamma G"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gamma_b"
+group = "Wheels"
+label = "Gamma B"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gamma_luma"
+group = "Wheels"
+label = "Gamma Luma"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gain_r"
+group = "Wheels"
+label = "Gain R"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gain_g"
+group = "Wheels"
+label = "Gain G"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gain_b"
+group = "Wheels"
+label = "Gain B"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "gain_luma"
+group = "Wheels"
+label = "Gain Luma"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "offset_r"
+group = "Wheels"
+label = "Offset R"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "offset_g"
+group = "Wheels"
+label = "Offset G"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "offset_b"
+group = "Wheels"
+label = "Offset B"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "offset_luma"
+group = "Wheels"
+label = "Offset Luma"
+min = -1
+max = 1
+default = 0
+step = 0.01
+
+# ── 8-Channel HSL Secondary / Color Mixer ──
+
+[[param]]
+key = "hsl_red_h"
+group = "HSL"
+label = "Red Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_red_s"
+group = "HSL"
+label = "Red Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_red_l"
+group = "HSL"
+label = "Red Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_orange_h"
+group = "HSL"
+label = "Orange Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_orange_s"
+group = "HSL"
+label = "Orange Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_orange_l"
+group = "HSL"
+label = "Orange Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_yellow_h"
+group = "HSL"
+label = "Yellow Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_yellow_s"
+group = "HSL"
+label = "Yellow Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_yellow_l"
+group = "HSL"
+label = "Yellow Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_green_h"
+group = "HSL"
+label = "Green Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_green_s"
+group = "HSL"
+label = "Green Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_green_l"
+group = "HSL"
+label = "Green Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_aqua_h"
+group = "HSL"
+label = "Aqua Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_aqua_s"
+group = "HSL"
+label = "Aqua Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_aqua_l"
+group = "HSL"
+label = "Aqua Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_blue_h"
+group = "HSL"
+label = "Blue Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_blue_s"
+group = "HSL"
+label = "Blue Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_blue_l"
+group = "HSL"
+label = "Blue Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_purple_h"
+group = "HSL"
+label = "Purple Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_purple_s"
+group = "HSL"
+label = "Purple Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_purple_l"
+group = "HSL"
+label = "Purple Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_magenta_h"
+group = "HSL"
+label = "Magenta Hue"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_magenta_s"
+group = "HSL"
+label = "Magenta Sat"
+min = -100
+max = 100
+default = 0
+step = 1
+
+[[param]]
+key = "hsl_magenta_l"
+group = "HSL"
+label = "Magenta Luma"
+min = -100
+max = 100
+default = 0
+step = 1
+
+# ── Creative, Finishing & Compare ──
+
+[[param]]
+key = "faded_film"
+group = "Creative"
+label = "Faded Film"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "sharpen"
+group = "Creative"
+label = "Sharpen"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "vignette_amount"
+group = "Creative"
+label = "Vignette"
+min = -100
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "vignette_feather"
+group = "Creative"
+label = "Vignette Feather"
+min = 0
+max = 100
+default = 50
+step = 1
+unit = "%"
+
+[[param]]
+key = "film_grain"
+group = "Creative"
+label = "Film Grain"
+min = 0
+max = 100
+default = 0
+step = 1
+unit = "%"
+
+[[param]]
+key = "lut_strength"
+group = "Creative"
+label = "LUT Strength"
+min = 0
+max = 100
+default = 100
+step = 1
+unit = "%"
+
+[[param]]
+key = "split_compare"
+group = "Compare"
+label = "Split Compare"
+min = 0
+max = 1
+default = 0
+step = 0.01
+
+[[param]]
+key = "skin_protect"
+group = "Match"
+label = "Protect Skin Tones"
+type = "bool"
+default = 1
+
+[[param]]
+key = "match_strength"
+group = "Match"
+label = "Match Strength"
+min = 0
+max = 1
+default = 1
+step = 0.01
+
+# ── RGB & Hue Curves ──
+
+[[param]]
+key = "curve_rgb"
+group = "Curves"
+label = "Master RGB"
+type = "curve"
+
+[[param]]
+key = "curve_r"
+group = "Curves"
+label = "Red"
+type = "curve"
+
+[[param]]
+key = "curve_g"
+group = "Curves"
+label = "Green"
+type = "curve"
+
+[[param]]
+key = "curve_b"
+group = "Curves"
+label = "Blue"
+type = "curve"
+
+[[param]]
+key = "hue_vs_hue"
+group = "Curves"
+label = "Hue vs Hue"
+type = "curve"
+
+[[param]]
+key = "hue_vs_sat"
+group = "Curves"
+label = "Hue vs Sat"
+type = "curve"
+
+[[param]]
+key = "hue_vs_luma"
+group = "Curves"
+label = "Hue vs Luma"
+type = "curve"
+
+[wgsl]
+entry = "effect.wgsl"

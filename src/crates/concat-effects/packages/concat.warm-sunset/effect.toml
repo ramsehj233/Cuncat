@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.warm-sunset"
+name = "Warm Sunset"
+kind = "filter"
+category = "Vibe"
+order = 12
+intensity = "amount"
+aliases = ["warm-sunset"]
+description = "Rich amber-coral twilight glow that bathes highlights in golden hour warmth."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

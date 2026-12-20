@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.forest-mood"
+name = "Emerald Forest"
+kind = "filter"
+category = "Scenery"
+order = 16
+intensity = "amount"
+aliases = ["forest-mood"]
+description = "Moody dark Nordic pine greens paired with rich earthy browns and cinematic depth."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

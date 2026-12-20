@@ -256,6 +256,9 @@ impl Cutouts {
             store.clear();
         }
         let _wire = Tripwire::arm(&Self::dir(request));
+        if job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
 
         // The model the subject names, or for automatic the one the
         // store already records; the first frame decides otherwise.
@@ -270,14 +273,19 @@ impl Cutouts {
                 None => None,
             },
         };
+        if job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
 
         let (width, height) = request.media_size;
         let size_for = |segmenter: &Segmenter| segmenter.input_size(width, height);
 
         if request.still {
             if !store.is_empty() {
+                progress(Progress::Analysing(1.0));
                 return Ok(0);
             }
+            progress(Progress::Analysing(0.15));
             let frame_with = |segmenter: &Segmenter| {
                 let (w, h) = size_for(segmenter);
                 let options = DecodeOptions::default().scaled_to(w, h).limited_to(1);
@@ -292,9 +300,14 @@ impl Cutouts {
                 Some(segmenter) => segmenter,
                 None => {
                     let person = self.person_or_selfie(&cancel, progress)?;
+                    if job.cancelled() {
+                        return Err(Halt::Cancelled);
+                    }
+                    progress(Progress::Analysing(0.45));
                     person.begin();
                     let mask = person.mask(&frame_with(&person)?)?;
                     if mask.is_blank() {
+                        progress(Progress::Analysing(0.65));
                         self.downloaded(ModelId::Object, &cancel, progress)?
                     } else {
                         store.set_model(person.name())?;
@@ -304,6 +317,10 @@ impl Cutouts {
                     }
                 }
             };
+            if job.cancelled() {
+                return Err(Halt::Cancelled);
+            }
+            progress(Progress::Analysing(0.7));
             segmenter.begin();
             let mask = segmenter.mask(&frame_with(&segmenter)?)?;
             store.set_model(segmenter.name())?;
@@ -315,11 +332,12 @@ impl Cutouts {
         let wanted = missing(&store, &request.ranges);
         let total = wanted.len();
         if total == 0 {
+            progress(Progress::Analysing(1.0));
             return Ok(0);
         }
         let step_ms = 1000 / u64::from(MASK_RATE);
         let mut done = 0usize;
-        progress(Progress::Analysing(0.0));
+        progress(Progress::Analysing(0.01));
 
         // Each unbroken run of missing instants is one pass of a decoder
         // paced to the analysis grid, so no frame is sought twice, and one

@@ -50,6 +50,10 @@ pub enum StartMsg {
     ImportCapcut,
     /// The folder Import was answered with.
     CapcutChosen(PathBuf),
+    /// Import a portable `.cuncat` native project bundle.
+    ImportBundle,
+    /// The `.cuncat` archive the picker answered with.
+    BundleChosen(PathBuf),
     OpenRecent(String),
     ForgetRecent(String),
     /// Show a project's folder in the file manager.
@@ -347,6 +351,21 @@ impl StartPane {
                     },
                 );
             }
+            StartMsg::ImportBundle => {
+                let title = t("bundle.import");
+                crate::host::after_dialog(
+                    move || {
+                        platform::pick_files(&title, Some(("Cuncat Project", &["cuncat"])))
+                            .and_then(|files| files.into_iter().next())
+                    },
+                    |studio, _, _, bundle| {
+                        studio.handle(crate::panes::Msg::Start(StartMsg::BundleChosen(bundle)));
+                    },
+                );
+            }
+            StartMsg::BundleChosen(bundle) => {
+                Self::import_bundle(&bundle, &self.location, studio);
+            }
             // Both of the grid's verbs report through the toast, as Open
             // does: the sheet is down while a card is pressed, and a notice
             // inside it would go unseen.
@@ -429,6 +448,18 @@ impl StartPane {
     /// files waiting to go into the project it makes.
     fn dropped_on(&mut self, paths: Vec<PathBuf>, studio: &mut Studio) {
         if self.busy {
+            return;
+        }
+        if let Some(bundle) = paths.iter().find(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cuncat"))
+        }) {
+            self.dropped.clear();
+            self.composing = false;
+            Self::import_bundle(bundle, &self.location, studio);
             return;
         }
         if let Some(folder) = paths
@@ -583,6 +614,34 @@ impl StartPane {
                 studio.notify(&tf("start.capcutImportFailed", &[&error]), true);
             }
         }
+    }
+
+    /// Extracts a portable `.cuncat` bundle on a background worker and opens it.
+    fn import_bundle(bundle: &Path, location: &str, studio: &mut Studio) {
+        let bundle_path = bundle.to_path_buf();
+        let target_root = if location.trim().is_empty() {
+            PathBuf::from(default_location())
+        } else {
+            PathBuf::from(location.trim())
+        };
+        let config_dir = studio.host.dirs.config.clone();
+        studio.notify(&t("bundle.importing"), false);
+        crate::host::spawn_long(
+            move || concat_host::bundle::import_bundle(&bundle_path, &target_root, &config_dir),
+            |studio, _, _, result| match result {
+                Ok(info) => {
+                    if let Err(error) = studio.open_project(info) {
+                        studio.notify(&error, true);
+                    } else {
+                        studio.notify(&t("bundle.imported"), false);
+                    }
+                }
+                Err(error) => {
+                    log::error!("bundle: import failed: {error}");
+                    studio.notify(&error, true);
+                }
+            },
+        );
     }
 
     /// The first untitled name with no folder of that name where the sheet

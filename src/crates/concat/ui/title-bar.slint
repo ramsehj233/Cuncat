@@ -171,6 +171,7 @@ export component TitleBar inherits Rectangle {
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback save-clicked();
+    callback export-bundle-clicked();
     callback export-clicked();
 
     height: 32px;
@@ -374,6 +375,49 @@ export component TitleBar inherits Rectangle {
                 save-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.save-clicked(); }
+                }
+            }
+        }
+
+        if !root.minimal && !root.covered: VerticalLayout {
+            alignment: center;
+            padding-left: 4px;
+
+            bundle-button := Rectangle {
+                width: bundle-label.width + bundle-icon.width + 22px;
+                height: 24px;
+                border-radius: Theme.r-sm;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                background: bundle-touch.has-hover ? Theme.field : Colors.transparent;
+
+                animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+                bundle-icon := Icon {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.export;
+                    size: 12px;
+                    tint: bundle-touch.has-hover ? Theme.fg : Theme.fg-muted;
+                }
+
+                bundle-label := Text {
+                    x: bundle-icon.x + bundle-icon.width + 4px;
+                    y: (parent.height - self.height) / 2;
+                    text: ".cuncat";
+                    color: bundle-touch.has-hover ? Theme.fg : Theme.fg-muted;
+                    font-size: Theme.fs;
+                    font-weight: Theme.weight-title;
+                }
+
+                bundle-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.export-bundle-clicked(); }
+                }
+
+                Tip {
+                    text: I18n.t("bundle.export");
+                    active: bundle-touch.has-hover;
                 }
             }
         }

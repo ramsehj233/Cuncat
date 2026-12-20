@@ -1741,6 +1741,7 @@ component WideHome inherits Rectangle {
     callback compose();
     callback open();
     callback import-capcut();
+    callback import-bundle();
     callback open-recent(path: string);
     callback forget-recent(path: string);
     callback reveal-recent(path: string);
@@ -1770,8 +1771,8 @@ component WideHome inherits Rectangle {
         border-radius: 18px;
         background: Theme.launch-panel;
 
-        /// New, Open and Import, with 8px between.
-        property <length> verbs-h: 3 * 44px + 2 * 8px;
+        /// New, Open, Import CapCut and Import .cuncat, with 8px between.
+        property <length> verbs-h: 4 * 44px + 3 * 8px;
         property <length> links-h: Links.desk.length * 34px;
         property <length> news-h: 156px;
         /// The news card is the one thing here a short window can do
@@ -1802,6 +1803,13 @@ component WideHome inherits Rectangle {
                 title: I18n.t("start.importCapcut");
                 enabled: !root.busy;
                 clicked => { root.import-capcut(); }
+            }
+
+            SideButton {
+                glyph: Glyph.import;
+                title: I18n.t("bundle.import");
+                enabled: !root.busy;
+                clicked => { root.import-bundle(); }
             }
 
             Rectangle { vertical-stretch: 1; }
@@ -1983,6 +1991,7 @@ component NarrowHome inherits Rectangle {
     callback compose();
     callback open();
     callback import-capcut();
+    callback import-bundle();
     callback open-settings();
     callback open-recent(path: string);
     callback forget-recent(path: string);
@@ -2041,6 +2050,16 @@ component NarrowHome inherits Rectangle {
                         label: I18n.t("start.importCapcut");
                         enabled: !root.busy;
                         clicked => { root.import-capcut(); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    BarAction {
+                        glyph: Glyph.import;
+                        label: I18n.t("bundle.import");
+                        enabled: !root.busy;
+                        clicked => { root.import-bundle(); }
                     }
                 }
 
@@ -2171,6 +2190,8 @@ export component StartScreen inherits Rectangle {
     /// Make a project of a CapCut draft, picked from CapCut's drafts
     /// where they are in their usual place, from anywhere otherwise.
     callback import-capcut();
+    /// Import a portable `.cuncat` native project bundle.
+    callback import-bundle();
     callback open-recent(path: string);
     callback forget-recent(path: string);
     callback reveal-recent(path: string);
@@ -2197,6 +2218,7 @@ export component StartScreen inherits Rectangle {
         compose => { root.compose(); }
         open => { root.open(); }
         import-capcut => { root.import-capcut(); }
+        import-bundle => { root.import-bundle(); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }
         reveal-recent(path) => { root.reveal-recent(path); }
@@ -2216,6 +2238,7 @@ export component StartScreen inherits Rectangle {
         compose => { root.compose(); }
         open => { root.open(); }
         import-capcut => { root.import-capcut(); }
+        import-bundle => { root.import-bundle(); }
         open-settings => { root.open-settings(); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }

@@ -67,6 +67,7 @@ impl Studio {
         self.publish_lanes(app, models);
         self.publish_chrome(app, models);
         self.publish_dock(app, models);
+        self.publish_color_studio(app);
     }
 
     /// The Transcript page: its lines when they were laid out again, and
@@ -573,6 +574,12 @@ impl Studio {
         });
 
         editor.set_selected_clip(self.selected());
+        let (p_pitch, p_yaw, p_roll, p_depth, p_zoom) = self.selected_perspective();
+        editor.set_text_persp_pitch(p_pitch);
+        editor.set_text_persp_yaw(p_yaw);
+        editor.set_text_persp_roll(p_roll);
+        editor.set_text_persp_depth(p_depth);
+        editor.set_text_persp_zoom(p_zoom);
         editor.set_selected_transition(self.selected_transition_data());
         let (knobs, choices) = self.transition_knobs();
         sync(&models.transition_knobs, knobs);

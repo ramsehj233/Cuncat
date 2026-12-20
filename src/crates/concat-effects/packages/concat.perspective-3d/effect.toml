@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.perspective-3d"
+name = "3D Perspective"
+kind = "effect"
+category = "Distort"
+shelves = ["Featured"]
+order = 5
+description = "True 3D projective perspective tilt (pitch, yaw, roll, depth) for professional cinematic text, titles, and overlays."
+
+[[param]]
+key = "pitch"
+label = "Tilt X (Pitch)"
+min = -65
+max = 65
+default = 0
+step = 0.5
+unit = "°"
+animate = true
+
+[[param]]
+key = "yaw"
+label = "Tilt Y (Yaw)"
+min = -65
+max = 65
+default = 0
+step = 0.5
+unit = "°"
+animate = true
+
+[[param]]
+key = "roll"
+label = "Roll Z"
+min = -45
+max = 45
+default = 0
+step = 0.5
+unit = "°"
+animate = true
+
+[[param]]
+key = "depth"
+label = "Perspective Depth"
+min = 0
+max = 100
+default = 55
+step = 1
+unit = "%"
+animate = true
+
+[[param]]
+key = "zoom"
+label = "Scale"
+min = 50
+max = 180
+default = 100
+step = 1
+unit = "%"
+animate = true
+
+[wgsl]
+entry = "effect.wgsl"

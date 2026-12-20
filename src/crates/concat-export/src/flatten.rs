@@ -498,6 +498,37 @@ pub fn links(item: &Item, chain: &[Entry<Effect>]) -> Vec<AppliedFilter> {
 
 /// One effect as a link, its keys placed by `share`.
 pub fn link_of(effect: &Effect, share: impl Fn(Tick) -> f64) -> AppliedFilter {
+    let lut = effect
+        .residual
+        .fields
+        .iter()
+        .find(|(key, _)| key == "lutPath")
+        .and_then(|(_, raw)| {
+            let trimmed = raw.0.trim();
+            if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+                let mut out = String::with_capacity(trimmed.len() - 2);
+                let mut chars = trimmed[1..trimmed.len() - 1].chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        match chars.next() {
+                            Some('"') => out.push('"'),
+                            Some('\\') => out.push('\\'),
+                            Some('/') => out.push('/'),
+                            Some(other) => {
+                                out.push('\\');
+                                out.push(other);
+                            }
+                            None => break,
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            } else {
+                None
+            }
+        });
     AppliedFilter {
         id: effect.package.clone(),
         params: values(effect),
@@ -522,6 +553,7 @@ pub fn link_of(effect: &Effect, share: impl Fn(Tick) -> f64) -> AppliedFilter {
                 (name.clone(), keys)
             })
             .collect(),
+        lut,
     }
 }
 

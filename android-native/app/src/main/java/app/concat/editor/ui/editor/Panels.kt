@@ -129,6 +129,7 @@ fun VolumePanel(
     clip: Clip,
     onApply: (Double) -> Unit,
     onMute: () -> Unit,
+    onDetachAudio: () -> Unit,
     onAudioProcessor: (packageId: String, enabled: Boolean, params: Map<String, Double>) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -161,7 +162,10 @@ fun VolumePanel(
             }
         }
         if (clip.kind == ClipKind.Video) {
-            ChoiceChip(stringResource(if (clip.muted) R.string.phonePanels_mutedTap else R.string.phonePanels_muteClip), selected = clip.muted, onClick = onMute)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                ChoiceChip(stringResource(if (clip.muted) R.string.phonePanels_mutedTap else R.string.phonePanels_muteClip), selected = clip.muted, onClick = onMute)
+                ChoiceChip(stringResource(R.string.studio_detachAudio), selected = false, onClick = onDetachAudio)
+            }
         }
         PanelLabel(stringResource(R.string.phonePanels_audioCleanup))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -300,6 +304,7 @@ fun TextPanel(
     onLiveChange: (style: JSONObject) -> Unit,
     onSave: (style: JSONObject) -> Unit,
     onApplyToAll: (style: JSONObject) -> Unit,
+    onPerspective: (pitch: Double, yaw: Double, roll: Double, depth: Double, zoom: Double) -> Unit = { _, _, _, _, _ -> },
     onClose: () -> Unit,
     caption: Boolean = false,
 ) {
@@ -437,6 +442,7 @@ fun TextPanel(
             ChoiceChip(stringResource(R.string.mediaPane_templates), selected = tab == 1, onClick = { tab = 1 })
             ChoiceChip("${stringResource(R.string.lib_fonts)} (${allFonts.size})", selected = tab == 2, onClick = { tab = 2 })
             ChoiceChip(stringResource(R.string.textPanel_style), selected = tab == 3, onClick = { tab = 3 })
+            ChoiceChip(stringResource(R.string.textPanel_perspective), selected = tab == 4, onClick = { tab = 4 })
             GhostButton(
                 stringResource(R.string.textPanel_applyToAll),
                 onClick = { onApplyToAll(buildStyle()) },
@@ -765,6 +771,85 @@ fun TextPanel(
                         onChange = { backgroundRadius = it; emitLive() },
                     )
                 }
+            }
+            4 -> {
+                val pfx = existing?.videoEffects?.firstOrNull { it.id == "concat.perspective-3d" && it.enabled }
+                var pitch by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("pitch") ?: 0.0).toFloat()) }
+                var yaw by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("yaw") ?: 0.0).toFloat()) }
+                var roll by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("roll") ?: 0.0).toFloat()) }
+                var depth by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("depth") ?: 55.0).toFloat()) }
+                var zoom by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("zoom") ?: 100.0).toFloat()) }
+                fun pushPerspective() {
+                    if (existing == null) emitLive()
+                    onPerspective(pitch.toDouble(), yaw.toDouble(), roll.toDouble(), depth.toDouble(), zoom.toDouble())
+                }
+                val presets = listOf(
+                    Triple(R.string.textPanel_perspFlat, 0f to 0f, Triple(0f, 55f, 100f)),
+                    Triple(R.string.textPanel_perspCinemaUp, 32f to 0f, Triple(0f, 70f, 105f)),
+                    Triple(R.string.textPanel_perspCinemaDown, -30f to 0f, Triple(0f, 70f, 105f)),
+                    Triple(R.string.textPanel_perspTiltLeft, 0f to 34f, Triple(0f, 65f, 100f)),
+                    Triple(R.string.textPanel_perspTiltRight, 0f to -34f, Triple(0f, 65f, 100f)),
+                    Triple(R.string.textPanel_perspCrawl, 48f to 0f, Triple(0f, 88f, 110f)),
+                    Triple(R.string.textPanel_perspIsoLeft, 22f to 28f, Triple(-8f, 65f, 102f)),
+                    Triple(R.string.textPanel_perspIsoRight, 22f to -28f, Triple(8f, 65f, 102f)),
+                )
+                PanelLabel(stringResource(R.string.textPanel_perspectivePresets))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    for ((labelRes, xy, rdz) in presets) {
+                        val isMatch = abs(pitch - xy.first) < 1f && abs(yaw - xy.second) < 1f && abs(roll - rdz.first) < 1f
+                        ChoiceChip(stringResource(labelRes), selected = isMatch, onClick = {
+                            pitch = xy.first
+                            yaw = xy.second
+                            roll = rdz.first
+                            depth = rdz.second
+                            zoom = rdz.third
+                            pushPerspective()
+                        })
+                    }
+                }
+                ValueSlider(
+                    stringResource(R.string.textPanel_perspPitch),
+                    pitch,
+                    -65f..65f,
+                    { "${it.toInt()}°" },
+                    onChange = { pitch = it },
+                    onDone = { pushPerspective() },
+                )
+                ValueSlider(
+                    stringResource(R.string.textPanel_perspYaw),
+                    yaw,
+                    -65f..65f,
+                    { "${it.toInt()}°" },
+                    onChange = { yaw = it },
+                    onDone = { pushPerspective() },
+                )
+                ValueSlider(
+                    stringResource(R.string.textPanel_perspRoll),
+                    roll,
+                    -45f..45f,
+                    { "${it.toInt()}°" },
+                    onChange = { roll = it },
+                    onDone = { pushPerspective() },
+                )
+                ValueSlider(
+                    stringResource(R.string.textPanel_perspDepth),
+                    depth,
+                    0f..100f,
+                    { "${it.toInt()}%" },
+                    onChange = { depth = it },
+                    onDone = { pushPerspective() },
+                )
+                ValueSlider(
+                    stringResource(R.string.common_scale),
+                    zoom,
+                    50f..180f,
+                    { "${it.toInt()}%" },
+                    onChange = { zoom = it },
+                    onDone = { pushPerspective() },
+                )
             }
         }
     }
