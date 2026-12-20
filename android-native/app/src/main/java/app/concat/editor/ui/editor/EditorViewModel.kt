@@ -900,7 +900,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     /** Extracts audio from the selected video clip into a standalone synchronized audio track. */
     fun detachAudio() {
         val clip = selectedClip()?.takeIf { it.kind == ClipKind.Video } ?: return
-        edit(R.string.studio_detachAudio) {
+        change(t(R.string.studio_detachAudio)) {
             val command = if (clip.muted) {
                 Commands.batch(listOf(Commands.updateClip(clip.id, JSONObject().put("muted", false)), Commands.detachAudio(clip.id)))
             } else {

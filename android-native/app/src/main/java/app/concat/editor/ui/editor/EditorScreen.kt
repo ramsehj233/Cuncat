@@ -321,7 +321,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                             )
                                         },
                                         style = ConcatType.caption,
-                                        color = ConcatColors.ink,
+                                        color = ConcatColors.fg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -343,7 +343,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 Text(
                                     stringResource(R.string.common_cancel),
                                     style = ConcatType.caption,
-                                    color = if (ui.cutoutCancelling) ConcatColors.muted else ConcatColors.accent,
+                                    color = if (ui.cutoutCancelling) ConcatColors.fgMuted else ConcatColors.accent,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable(enabled = !ui.cutoutCancelling) { model.cancelCutout() }
