@@ -93,9 +93,9 @@ import app.concat.editor.api.errorMessage
 import app.concat.editor.api.wasCancelled
 import app.concat.editor.concat
 import app.concat.editor.ui.components.ChoiceChip
+import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.components.ToolPanel
 import app.concat.editor.ui.components.ValueSlider
-import app.concat.editor.ui.icons.ConcatIcon
 import app.concat.editor.ui.icons.ConcatIcons
 import app.concat.editor.ui.theme.ConcatColors
 import app.concat.editor.ui.theme.ConcatType
