@@ -308,7 +308,7 @@ fun TranslateTextDialog(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(Radii.md))
-                        .background(ConcatColors.surface)
+                        .background(ConcatColors.panel)
                         .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -350,7 +350,7 @@ fun TranslateTextDialog(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(Radii.sm))
-                        .background(ConcatColors.surface)
+                        .background(ConcatColors.panel)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {

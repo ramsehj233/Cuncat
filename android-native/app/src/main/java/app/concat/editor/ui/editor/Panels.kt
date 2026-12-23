@@ -87,6 +87,7 @@ import app.concat.editor.ui.theme.Spacing
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -362,7 +363,7 @@ fun VocalIsolationPanel(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(Radii.md))
-                    .background(ConcatColors.surface)
+                    .background(ConcatColors.panel)
                     .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -402,7 +403,7 @@ fun VocalIsolationPanel(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(Radii.md))
-                    .background(ConcatColors.surface)
+                    .background(ConcatColors.panel)
                     .border(1.dp, ConcatColors.accent.copy(alpha = 0.5f), RoundedCornerShape(Radii.md))
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1922,7 +1923,7 @@ fun KeyframePanel(
                     Modifier
                         .width(68.dp)
                         .clip(RoundedCornerShape(Radii.md))
-                        .background(if (chosen) ConcatColors.accent.copy(alpha = 0.14f) else ConcatColors.surface)
+                        .background(if (chosen) ConcatColors.accent.copy(alpha = 0.14f) else ConcatColors.panel)
                         .border(
                             width = if (chosen) 1.5.dp else 1.dp,
                             color = if (chosen) ConcatColors.accent else ConcatColors.line,
