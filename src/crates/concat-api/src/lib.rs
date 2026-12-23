@@ -2611,6 +2611,7 @@ impl Api {
             let cleaned: Vec<dm::Effect> = item
                 .filters
                 .iter()
+                .filter_map(dm::Entry::known)
                 .filter(|fx| {
                     fx.package != "concat.vocal-isolate-fast"
                         && fx.package != "concat.vocal-remove-fast"
