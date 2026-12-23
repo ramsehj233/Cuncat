@@ -442,6 +442,21 @@ object Commands {
     /** A caption lane's look ([look] is `{style, offsetY}`), every caption on it restyled to match, words kept. */
     fun setCaptionLook(trackId: String, look: JSONObject) = op("setCaptionLook").put("trackId", trackId).put("look", look)
 
+    /** Places exact-timed caption [cues] onto a brand-new caption lane (or [trackId]) with [look] (`{style, offsetY}`). */
+    fun placeCaptions(look: JSONObject, cues: List<JSONObject>, trackId: String? = null) =
+        op("placeCaptions")
+            .put("look", look)
+            .put("cues", JSONArray().apply { cues.forEach { put(it) } })
+            .apply { if (trackId != null) put("trackId", trackId) }
+
+    /** One caption cue for [placeCaptions], preserving exact timeline start and duration. */
+    fun captionCue(start: Double, duration: Double, text: String, heardIn: String? = null) =
+        JSONObject()
+            .put("start", start.coerceAtLeast(0.0))
+            .put("duration", duration.coerceAtLeast(0.05))
+            .put("text", text)
+            .apply { if (!heardIn.isNullOrBlank()) put("heardIn", heardIn) }
+
     /** The project's cover: a frame at [time], a picture at [picture], or with neither back to a frame early in. */
     fun setCover(time: Double? = null, picture: String? = null) = op("setCover").put(
         "cover",

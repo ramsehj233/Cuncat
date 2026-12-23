@@ -151,6 +151,7 @@ pub fn export_bundle(project_dir: &Path, output_path: &Path) -> Result<BundleRep
         "cover.webp",
         ".concat-thumb.png",
         ".concat-card.json",
+        "caption_tracks.json",
     ] {
         let extra_path = project_dir.join(extra_name);
         if extra_path.is_file()

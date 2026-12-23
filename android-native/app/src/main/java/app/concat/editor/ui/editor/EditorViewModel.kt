@@ -64,6 +64,9 @@ import org.json.JSONObject
 
 enum class SaveState { Saved, Unsaved, Saving, Error }
 
+/** Persisted role ("source" or "translation") and optional language code for one caption track. */
+data class CaptionTrackMeta(val role: String, val language: String? = null)
+
 data class EditorUi(
     val view: ProjectView? = null,
     val selected: String? = null,
@@ -115,6 +118,8 @@ data class EditorUi(
     val isolatingVoice: Pair<Boolean, Float>? = null,
     /** True while an AI vocal isolation cancel request is in flight. */
     val voiceCancelling: Boolean = false,
+    /** Role & language labels for caption tracks, persisted in `caption_tracks.json` inside `.cuncat`. */
+    val captionTrackMeta: Map<String, CaptionTrackMeta> = emptyMap(),
 )
 
 /**
@@ -163,10 +168,12 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             _ui.update { it.copy(preloading = 0.08f to t(R.string.phonePreload_opening)) }
             try {
                 val view = api.open(path)
+                val trackMeta = withContext(Dispatchers.IO) { readCaptionTrackMeta(File(path, CAPTION_TRACKS_FILE)) }
                 val hasAssets = view.clips.isNotEmpty()
                 _ui.update {
                     it.copy(
                         view = view,
+                        captionTrackMeta = trackMeta,
                         preloading = if (hasAssets) 0.28f to t(R.string.phonePreload_preview) else null,
                     )
                 }
@@ -405,6 +412,37 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
      * preview refreshed, as [change] does.
      */
     fun edit(label: String, body: suspend () -> ProjectView?) = change(label, body)
+
+    /**
+     * Suspends until [body] completes inside the same serialized edit lock as [change],
+     * refreshes preview, updates UI state, schedules auto-save, and returns the resulting view.
+     */
+    suspend fun editAwait(label: String, body: suspend () -> ProjectView?): ProjectView? = edits.withLock {
+        _ui.update { it.copy(busy = true) }
+        try {
+            val view = body()
+            if (view != null) {
+                withContext(Dispatchers.IO) { preview?.refresh() }
+                _ui.update { ui ->
+                    ui.copy(
+                        view = view,
+                        selected = ui.selected?.takeIf { view.clip(it) != null },
+                        position = ui.position.coerceAtMost(view.duration),
+                    )
+                }
+                saveSoon()
+            }
+            view
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "$label failed", error)
+            say(error.message ?: "$label failed")
+            null
+        } finally {
+            _ui.update { it.copy(busy = false) }
+        }
+    }
 
     /**
      * A clip dragged to [start] on [target]: `moveClips`, or onto a new lane
@@ -1769,6 +1807,154 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
+    /** Records a caption track's role ("source" or "translation") & language code, persisted inside the project folder & `.cuncat`. */
+    fun recordCaptionTrackMeta(trackId: String, role: String, language: String?) {
+        val cleanLang = language?.trim()?.takeIf { it.isNotEmpty() && !it.equals("auto", ignoreCase = true) }
+        val next = _ui.value.captionTrackMeta + (trackId to CaptionTrackMeta(role, cleanLang))
+        _ui.update { it.copy(captionTrackMeta = next) }
+        app.scope.launch(Dispatchers.IO) {
+            writeCaptionTrackMeta(File(path, CAPTION_TRACKS_FILE), next)
+        }
+    }
+
+    /** Edits one caption segment's text directly from the Transcript Editor in one undoable step. */
+    fun updateCaptionSegmentText(clipId: String, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        val clip = _ui.value.view?.clip(clipId) ?: return
+        if (clip.kind != ClipKind.Text) return
+        val currentText = clip.text?.optString("content").orEmpty().ifBlank { clip.name }
+        if (currentText == trimmed) return
+        val style = JSONObject(clip.text?.toString() ?: "{}")
+        style.put("content", trimmed)
+        // Drop stale word-level timings when edited manually so karaoke highlights never misalign.
+        style.remove("words")
+        style.remove("runs")
+        change(t(R.string.captions_editSegment)) {
+            apply(Commands.updateClip(clip.id, JSONObject().put("text", style)))
+        }
+    }
+
+    /**
+     * Applies an independent visual template (font, size, color, stroke, background, shadow,
+     * and vertical position [offsetY]) to EVERY caption segment on [trackId] in one undo step,
+     * leaving all other caption/language tracks completely untouched.
+     */
+    fun applyCaptionTrackTemplate(trackId: String, style: JSONObject, offsetY: Double) {
+        val view = _ui.value.view ?: return
+        if (view.tracks.none { it.id == trackId }) return
+        val clampedY = offsetY.coerceIn(-0.48, 0.48)
+        val laneStyle = JSONObject(style.toString()).apply {
+            put("content", "")
+            remove("words")
+            remove("runs")
+        }
+        val look = JSONObject()
+            .put("style", laneStyle)
+            .put("offsetY", clampedY)
+        val commands = mutableListOf<JSONObject>()
+        commands += Commands.setCaptionLook(trackId, look)
+        for (clip in view.clips) {
+            if (clip.trackId != trackId || clip.kind != ClipKind.Text) continue
+            if (kotlin.math.abs(clip.offsetY - clampedY) > 1e-4) {
+                commands += Commands.setClipTransform(clip.id, clip.scale, clip.offsetX, clampedY, clip.rotation)
+            }
+        }
+        change(t(R.string.captions_editTemplate)) {
+            val updated = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            say(t(R.string.captions_templateApplied))
+            updated
+        }
+    }
+
+    /**
+     * Translates every caption segment on [sourceTrackId] into a BRAND-NEW separate caption track
+     * with identical `start` and `duration`, keeping [sourceTrackId] completely intact (never
+     * overwriting or merging into the source boxes). Returns the newly created translation track ID.
+     */
+    suspend fun placeTranslatedCaptionTrack(
+        sourceTrackId: String,
+        sourceLang: String?,
+        targetLang: String,
+        heardClipId: String? = null,
+        onProgress: (Float) -> Unit = {},
+    ): String? {
+        val currentView = _ui.value.view ?: return null
+        val sourceTrack = currentView.tracks.firstOrNull { it.id == sourceTrackId } ?: return null
+        val sourceClips = currentView.clips
+            .filter { it.trackId == sourceTrackId && it.kind == ClipKind.Text }
+            .sortedBy { it.start }
+        if (sourceClips.isEmpty()) return null
+
+        val sourceLines = sourceClips.map { it.text?.optString("content").orEmpty().ifBlank { it.name } }
+        val apiSrc = toTranslateLangCode(sourceLang)
+        val apiDst = toTranslateLangCode(targetLang)
+        val translatedLines = TextTranslator.translateLines(sourceLines, apiSrc, apiDst, onProgress)
+
+        val cues = sourceClips.mapIndexed { idx, clip ->
+            val translated = translatedLines.getOrNull(idx)?.trim().orEmpty().ifBlank { sourceLines[idx] }
+            Commands.captionCue(clip.start, clip.duration, translated, heardClipId)
+        }
+
+        val baseStyle = JSONObject(
+            (sourceTrack.captions?.optJSONObject("style") ?: sourceClips.first().text ?: JSONObject()).toString(),
+        ).apply {
+            put("content", "")
+            remove("words")
+            remove("runs")
+        }
+        val baseSize = baseStyle.optDouble("fontSize", 0.05).coerceIn(0.025, 0.14)
+        val currentY = sourceTrack.captions?.optDouble("offsetY", sourceClips.first().offsetY)
+            ?: sourceClips.first().offsetY
+
+        // Separate the two tracks cleanly vertically so source & translation never overlap.
+        val shouldLiftSource = currentY >= 0.30
+        val translationY = when {
+            shouldLiftSource -> 0.38
+            currentY <= -0.25 -> (currentY + 0.14).coerceIn(-0.45, 0.45)
+            else -> (currentY + 0.14).coerceIn(-0.45, 0.45)
+        }
+        val translationStyle = JSONObject(baseStyle.toString()).apply {
+            put("fontSize", baseSize.coerceIn(0.042, 0.11))
+            remove("wordLooks")
+        }
+        val translationLook = JSONObject()
+            .put("style", translationStyle)
+            .put("offsetY", translationY)
+
+        val beforeTrackIds = currentView.tracks.map { it.id }.toSet()
+        val commands = mutableListOf<JSONObject>()
+        if (shouldLiftSource) {
+            val liftedSourceStyle = JSONObject(baseStyle.toString()).apply {
+                put("fontSize", (baseSize * 0.84).coerceIn(0.032, 0.09))
+            }
+            val liftedSourceLook = JSONObject()
+                .put("style", liftedSourceStyle)
+                .put("offsetY", 0.24)
+            commands += Commands.setCaptionLook(sourceTrackId, liftedSourceLook)
+            for (clip in sourceClips) {
+                commands += Commands.setClipTransform(clip.id, clip.scale, clip.offsetX, 0.24, clip.rotation)
+            }
+        }
+        commands += Commands.placeCaptions(translationLook, cues)
+
+        val afterView = editAwait(t(R.string.captions_translateTrack)) {
+            apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+        } ?: return null
+
+        val newTrackId = afterView.tracks.firstOrNull { it.id !in beforeTrackIds }?.id
+            ?: afterView.createdId?.takeIf { id -> afterView.tracks.any { it.id == id } }
+            ?: afterView.tracks.lastOrNull { it.captions != null && it.id != sourceTrackId }?.id
+
+        if (sourceTrackId !in _ui.value.captionTrackMeta) {
+            recordCaptionTrackMeta(sourceTrackId, "source", sourceLang)
+        }
+        if (newTrackId != null) {
+            recordCaptionTrackMeta(newTrackId, "translation", targetLang)
+        }
+        return newTrackId
+    }
+
     /** Updates position & direction of an active directional Light effect on a clip in one step. */
     fun setLightSource(
         clipId: String,
@@ -2636,6 +2822,48 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         /** The projects screen's card for a project: its frame and its facts, in its folder. */
         const val THUMBNAIL = ".concat-thumb.png"
         const val CARD = ".concat-card.json"
+        const val CAPTION_TRACKS_FILE = "caption_tracks.json"
+
+        /** Maps Whisper / UI language codes to Google Translate / MyMemory codes cleanly. */
+        fun toTranslateLangCode(code: String?): String = when (code?.trim()?.lowercase()) {
+            null, "", "auto" -> "auto"
+            "zh", "zh-cn" -> "zh-CN"
+            else -> code.trim()
+        }
+
+        private fun readCaptionTrackMeta(file: File): Map<String, CaptionTrackMeta> {
+            if (!file.isFile) return emptyMap()
+            return try {
+                val root = JSONObject(file.readText())
+                val out = LinkedHashMap<String, CaptionTrackMeta>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val trackId = keys.next()
+                    val obj = root.optJSONObject(trackId) ?: continue
+                    val role = obj.optString("role", "source").ifBlank { "source" }
+                    val lang = obj.optString("language").ifBlank { null }
+                    out[trackId] = CaptionTrackMeta(role, lang)
+                }
+                out
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
+        private fun writeCaptionTrackMeta(file: File, meta: Map<String, CaptionTrackMeta>) {
+            try {
+                file.parentFile?.mkdirs()
+                val root = JSONObject()
+                for ((trackId, info) in meta) {
+                    val obj = JSONObject().put("role", info.role)
+                    if (!info.language.isNullOrBlank()) obj.put("language", info.language)
+                    root.put(trackId, obj)
+                }
+                file.writeText(root.toString())
+            } catch (error: Exception) {
+                Log.w(TAG, "could not write caption_tracks.json", error)
+            }
+        }
         /** The timeline's cover square, painted at this many pixels a side. */
         private const val COVER_SIDE = 160
         /** How long the edits pause before they are written, as on the desktop. */

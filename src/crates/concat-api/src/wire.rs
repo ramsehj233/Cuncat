@@ -1618,6 +1618,9 @@ pub struct CaptionCue {
     pub duration: f64,
     /// What it says.
     pub text: String,
+    /// Optional source clip id this caption follows when moved or trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_in: Option<String>,
 }
 
 /// The two ways a cutout decides what stays.
@@ -2763,7 +2766,7 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
                         len: length(cue.duration, "a cue's duration")?,
                         words: cue.text.clone(),
                         times: Vec::new(),
-                        heard: None,
+                        heard: cue.heard_in.as_deref().and_then(|raw| raw.parse().ok()),
                     })
                 })
                 .collect::<Result<_, String>>()?,

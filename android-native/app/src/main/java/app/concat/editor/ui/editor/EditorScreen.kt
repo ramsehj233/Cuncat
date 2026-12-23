@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -182,6 +183,8 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     var perspectiveEditing by remember { mutableStateOf(false) }
     var perspectiveSnapshot by remember { mutableStateOf<CornerPinState?>(null) }
     var translatingClipId by remember { mutableStateOf<String?>(null) }
+    var captionsTranslateShortcut by remember { mutableStateOf(false) }
+    var captionsOpenNonce by remember { mutableIntStateOf(0) }
 
     // Pause when the app is covered; save when it is no longer seen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -730,7 +733,14 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                     onClose = close,
                                 )
                                 Panel.Stickers -> StickersPanel(ui.stickers, { card -> model.addSticker(card, stickerName(application, card)) }, close)
-                                Panel.Captions -> CaptionsSheet(captions, model, preferClip = selected?.id, onDismiss = close)
+                                Panel.Captions -> CaptionsSheet(
+                                    captions = captions,
+                                    editor = model,
+                                    preferClip = selected?.id,
+                                    startWithTranslate = captionsTranslateShortcut,
+                                    openNonce = captionsOpenNonce,
+                                    onDismiss = close,
+                                )
                                 Panel.Speech -> SpeechSheet(speech, model, onDismiss = close)
                                 Panel.Voiceover -> VoiceoverSheet(voiceover, model, onDismiss = close)
                                 null -> Unit
@@ -746,7 +756,18 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                         mainTrackId = mainTrackId,
                         panel = panel,
                         actions = ToolActions(
-                            openPanel = { panel = if (panel == it) null else it },
+                            openPanel = { target ->
+                                if (target == Panel.Captions && panel != Panel.Captions) {
+                                    captionsTranslateShortcut = false
+                                    captionsOpenNonce++
+                                }
+                                panel = if (panel == target) null else target
+                            },
+                            openTranslateCaptions = {
+                                captionsTranslateShortcut = true
+                                captionsOpenNonce++
+                                panel = Panel.Captions
+                            },
                             setMenu = { menu = it },
                             deselect = {
                                 model.select(null)
@@ -1092,6 +1113,7 @@ private fun Toolbar(tools: List<Tool>, key: String) {
 
 private class ToolActions(
     val openPanel: (Panel) -> Unit,
+    val openTranslateCaptions: () -> Unit,
     val setMenu: (Menu) -> Unit,
     val deselect: () -> Unit,
     val addMedia: () -> Unit,
@@ -1272,7 +1294,10 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         }
         if (selected.kind == ClipKind.Video) add(Tool(if (selected.muted) ConcatIcons.VolumeOff else ConcatIcons.Volume, stringResource(if (selected.muted) R.string.phoneEditor_unmute else R.string.studio_mute), onClick = m::toggleMute))
         if (selected.placeable) add(Tool(ConcatIcons.Reset, stringResource(R.string.phoneCommon_reset), enabled = moved, onClick = m::resetTransform))
-        if (selected.kind.hasSound) add(Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)))
+        if (selected.kind.hasSound) {
+            add(Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)))
+            add(Tool(ConcatIcons.Sparkle, stringResource(R.string.captions_translateShortcut), active = false, onClick = a.openTranslateCaptions))
+        }
         if (picture && selected.trackId == mainTrackId) add(Tool(ConcatIcons.Transition, stringResource(R.string.clipInspector_transition), active = panel == Panel.Transitions, onClick = open(Panel.Transitions)))
     }
 }
