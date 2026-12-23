@@ -27,8 +27,10 @@ import app.concat.editor.api.ColorPreset
 import app.concat.editor.api.ColorScopes
 import app.concat.editor.api.Commands
 import app.concat.editor.api.JobTracker
+import app.concat.editor.api.ProjectFrameMask
 import app.concat.editor.api.ProjectView
 import app.concat.editor.api.ShapeCard
+import app.concat.editor.api.VoiceStatusInfo
 import app.concat.editor.api.errorMessage
 import app.concat.editor.api.wasCancelled
 import app.concat.editor.concat
@@ -105,6 +107,14 @@ data class EditorUi(
     val colorBusy: Boolean = false,
     /** Staged `.cuncat` project bundle ready to save via SAF or share. */
     val exportedBundle: ExportedBundleState? = null,
+    /** Project asset pre-warming progress: Pair(fraction 0..1, stage label), or null when ready. */
+    val preloading: Pair<Float, String>? = null,
+    /** On-demand 2-stems ONNX AI vocal isolation model status. */
+    val voiceStatus: VoiceStatusInfo = VoiceStatusInfo(),
+    /** Active AI vocal isolation download/separation progress: Pair(fetchingModel, fraction 0..1), or null when idle. */
+    val isolatingVoice: Pair<Boolean, Float>? = null,
+    /** True while an AI vocal isolation cancel request is in flight. */
+    val voiceCancelling: Boolean = false,
 )
 
 /**
@@ -138,18 +148,61 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     private var hidden = false
     /** The write waiting for the edits to pause; see [saveSoon]. */
     private var saving: Job? = null
+    /** Active project asset pre-warming job (cancellable by user Skip or immediate playback). */
+    private var preloadJob: Job? = null
+
+    /** Dismisses the pre-warming overlay and lets remaining thumbnails load lazily in the background. */
+    fun dismissPreload() {
+        preloadJob?.cancel()
+        preloadJob = null
+        _ui.update { it.copy(preloading = null) }
+    }
 
     init {
         viewModelScope.launch {
+            _ui.update { it.copy(preloading = 0.08f to t(R.string.phonePreload_opening)) }
             try {
                 val view = api.open(path)
-                _ui.update { it.copy(view = view) }
-                val made = withContext(Dispatchers.IO) { api.engine.preview(path).also { it.refresh() } }
+                val hasAssets = view.clips.isNotEmpty()
+                _ui.update {
+                    it.copy(
+                        view = view,
+                        preloading = if (hasAssets) 0.28f to t(R.string.phonePreload_preview) else null,
+                    )
+                }
+                val made = withContext(Dispatchers.IO) {
+                    api.engine.preview(path).also { p ->
+                        p.refresh()
+                        if (hasAssets) p.seek(0.0)
+                    }
+                }
                 preview = made
                 pending?.let { (surface, width, height) -> made.attachSurface(surface, width, height, MODE) }
+                if (hasAssets) {
+                    preloadJob?.cancel()
+                    preloadJob = viewModelScope.launch {
+                        try {
+                            _ui.update { it.copy(preloading = 0.42f to t(R.string.phonePreload_media)) }
+                            app.media.prewarmProject(path, view) { frac ->
+                                val scaled = (0.42f + frac.coerceIn(0f, 1f) * 0.58f).coerceIn(0f, 1f)
+                                _ui.update { st ->
+                                    if (st.preloading != null) st.copy(preloading = scaled to t(R.string.phonePreload_media)) else st
+                                }
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            Log.w(TAG, "asset prewarm finished with warning", error)
+                        } finally {
+                            _ui.update { it.copy(preloading = null) }
+                        }
+                    }
+                }
             } catch (error: CancellationException) {
+                _ui.update { it.copy(preloading = null) }
                 throw error
             } catch (error: Exception) {
+                _ui.update { it.copy(preloading = null) }
                 Log.e(TAG, "could not open $path", error)
                 say(error.message ?: t(R.string.phoneEditor_wouldNotOpen))
             }
@@ -278,6 +331,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
 
     fun togglePlay() {
         val shown = preview ?: return
+        if (preloadJob?.isActive == true) dismissPreload()
         viewModelScope.launch(Dispatchers.IO) {
             if (shown.isPlaying()) shown.pause() else shown.play()
             val nowPlaying = shown.isPlaying()
@@ -297,6 +351,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
 
     /** Moves the playhead to [seconds] at once, the frame as soon as the engine can. */
     fun scrubTo(seconds: Double) {
+        if (preloadJob?.isActive == true) dismissPreload()
         val duration = _ui.value.view?.duration ?: 0.0
         val at = seconds.coerceIn(0.0, duration)
         scrubbedAt = SystemClock.uptimeMillis()
@@ -556,10 +611,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                         val lane = existing?.let { clip -> currentView.tracks.firstOrNull { it.id == clip.trackId } }
                         val captions = lane?.captions
                         val view = if (existing != null && lane != null && captions != null) {
-                            val words = Commands.updateClip(existing.id, JSONObject().put("text", JSONObject(style.toString())))
-                            val laneStyle = JSONObject(style.toString()).put("content", "")
-                            val look = JSONObject(captions.toString()).put("style", laneStyle)
-                            apply(Commands.batch(listOf(words, Commands.setCaptionLook(lane.id, look))))
+                            apply(Commands.batch(buildLinkedCaptionStyleBatch(currentView, existing, lane, captions, style)))
                         } else if (existing != null) {
                             apply(Commands.updateClip(existing.id, JSONObject().put("text", style)))
                         } else {
@@ -675,6 +727,8 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     private val reverses = JobTracker("reverse", ::onReverse)
     private val stabilizes = JobTracker("stabilize", ::onStabilize)
     private val cutouts = JobTracker("cutout", ::onCutout)
+    private val voices = JobTracker("voice", ::onVoice)
+    @Volatile private var pendingSplitClipId: String? = null
 
     init {
         viewModelScope.launch {
@@ -682,8 +736,10 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 reverses.offer(event)
                 stabilizes.offer(event)
                 cutouts.offer(event)
+                voices.offer(event)
             }
         }
+        refreshVoiceStatus()
     }
 
     /**
@@ -899,9 +955,15 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
-    /** Extracts audio from the selected video clip into a standalone synchronized audio track. */
+    /** Extracts audio from the selected video clip (or video under playhead) onto its own synchronized audio track (CapCut Separate Audio). */
     fun detachAudio() {
-        val clip = selectedClip()?.takeIf { it.kind == ClipKind.Video } ?: return
+        val currentView = _ui.value.view ?: return
+        val clip = selectedClip()?.takeIf { it.kind == ClipKind.Video }
+            ?: currentView.clips.firstOrNull {
+                it.kind == ClipKind.Video && _ui.value.position >= it.start && _ui.value.position < it.end
+            }
+            ?: currentView.clips.firstOrNull { it.kind == ClipKind.Video }
+            ?: return say(t(R.string.phoneVoice_noVideoForSeparate))
         change(t(R.string.studio_detachAudio)) {
             val command = if (clip.muted) {
                 Commands.batch(listOf(Commands.updateClip(clip.id, JSONObject().put("muted", false)), Commands.detachAudio(clip.id)))
@@ -909,8 +971,240 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 Commands.detachAudio(clip.id)
             }
             val view = apply(command)
-            say(t(R.string.studio_detachAudio))
+            say(t(R.string.phoneVoice_audioSeparated))
             view
+        }
+    }
+
+    /** Queries whether the on-demand 2-stems AI vocal isolation ONNX model is installed locally. */
+    fun refreshVoiceStatus() {
+        viewModelScope.launch {
+            try {
+                val status = api.voiceStatus()
+                _ui.update { it.copy(voiceStatus = status) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "voice.status failed", error)
+            }
+        }
+    }
+
+    /** Downloads the on-demand 2-stems ONNX vocal model in the background without freezing UI. */
+    fun downloadVoiceModel() {
+        if (_ui.value.isolatingVoice != null) return
+        pendingSplitClipId = null
+        _ui.update { it.copy(isolatingVoice = true to 0f, voiceCancelling = false) }
+        voices.expect()
+        viewModelScope.launch {
+            try {
+                val jobId = api.voiceDownload()
+                voices.start(jobId)
+                if (_ui.value.voiceCancelling) {
+                    runCatching { api.voiceCancel(jobId) }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                voices.stop()
+                _ui.update { it.copy(isolatingVoice = null, voiceCancelling = false) }
+                say(error.message ?: t(R.string.phoneJobs_didNotWork))
+            }
+        }
+    }
+
+    /**
+     * Applies flexible Vocal Isolation & Voice Filter onto the selected clip:
+     * - [engineMode] = `"fast"` (real-time DSP: High-pass + 1–4 kHz Vocal EQ + Mid/Side + Noise Gate)
+     *   or `"ai"` (on-demand offline ONNX 2-stems Spleeter).
+     * - [isolationMode] = `"keepVocals"`, `"keepInstrumental"`, or `"splitBoth"` (AI only: 2 tracks + mute original).
+     * - [strength] = `0..100` intensity controlling DSP strength or AI stem blend.
+     */
+    fun applyVocalIsolation(engineMode: String, isolationMode: String, strength: Int) {
+        val clip = selectedClip()?.takeIf { it.kind.hasSound } ?: return
+        val clamped = strength.coerceIn(0, 100)
+        val cleanedFilters = clip.filters
+            .filterNot { it.id == FAST_VOCAL_KEEP_ID || it.id == FAST_VOCAL_REMOVE_ID }
+            .map { it.raw }
+
+        if (engineMode == "fast") {
+            val targetId = if (isolationMode == "keepInstrumental") FAST_VOCAL_REMOVE_ID else FAST_VOCAL_KEEP_ID
+            val nextFilters = cleanedFilters.toMutableList()
+            if (clamped > 0) {
+                nextFilters += JSONObject()
+                    .put("id", targetId)
+                    .put("enabled", true)
+                    .put("params", JSONObject().put("strength", clamped.toDouble()))
+            }
+            val commands = listOf(
+                Commands.setChain(clip.id, "filters", nextFilters),
+                Commands.setClipVoice(clip.id, null),
+            )
+            change(t(R.string.vocalIso_title)) {
+                val view = apply(Commands.batch(commands))
+                say(t(R.string.vocalIso_appliedFast))
+                view
+            }
+            return
+        }
+
+        // AI (Offline ONNX 2-Stems) mode
+        if (isolationMode == "splitBoth") {
+            pendingSplitClipId = clip.id
+            startVoiceAnalyse(clip.id)
+            return
+        }
+
+        val frac = clamped / 100.0
+        val (voiceGain, bgGain) = if (isolationMode == "keepInstrumental") {
+            (1.0 - frac).coerceIn(0.0, 1.0) to 1.0
+        } else {
+            1.0 to (1.0 - frac).coerceIn(0.0, 1.0)
+        }
+        val mixJson = JSONObject()
+            .put("kind", "vocals")
+            .put("voice", voiceGain)
+            .put("background", bgGain)
+        pendingSplitClipId = null
+        viewModelScope.launch {
+            edits.withLock {
+                _ui.update { it.copy(busy = true) }
+                try {
+                    val commands = mutableListOf<JSONObject>()
+                    if (cleanedFilters.size != clip.filters.size) {
+                        commands += Commands.setChain(clip.id, "filters", cleanedFilters)
+                    }
+                    commands += Commands.setClipVoice(clip.id, mixJson)
+                    val view = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { ui ->
+                        ui.copy(
+                            view = view,
+                            selected = ui.selected?.takeIf { view.clip(it) != null },
+                            position = ui.position.coerceAtMost(view.duration),
+                        )
+                    }
+                    startVoiceAnalyse(clip.id)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "applyVocalIsolation AI failed", error)
+                    say(error.message ?: t(R.string.phoneJobs_didNotWork))
+                } finally {
+                    _ui.update { it.copy(busy = false) }
+                    saveSoon()
+                }
+            }
+        }
+    }
+
+    /** Clears both Fast DSP and AI vocal isolation from the selected clip in one undo step. */
+    fun resetVocalIsolation() {
+        val clip = selectedClip()?.takeIf { it.kind.hasSound } ?: return
+        val cleanedFilters = clip.filters
+            .filterNot { it.id == FAST_VOCAL_KEEP_ID || it.id == FAST_VOCAL_REMOVE_ID }
+            .map { it.raw }
+        val commands = listOf(
+            Commands.setChain(clip.id, "filters", cleanedFilters),
+            Commands.setClipVoice(clip.id, null),
+        )
+        change(t(R.string.vocalIso_title)) {
+            val view = apply(Commands.batch(commands))
+            say(t(R.string.vocalIso_resetDone))
+            view
+        }
+    }
+
+    private fun startVoiceAnalyse(clipId: String) {
+        val needsDownload = !_ui.value.voiceStatus.installed
+        _ui.update { it.copy(isolatingVoice = needsDownload to 0f, voiceCancelling = false) }
+        voices.expect()
+        viewModelScope.launch {
+            try {
+                val jobId = try {
+                    api.voiceAnalyse(path, clipId)
+                } catch (busy: Exception) {
+                    if (busy.message?.contains("already running", ignoreCase = true) == true) {
+                        runCatching { api.voiceCancel("") }
+                        delay(150)
+                        api.voiceAnalyse(path, clipId)
+                    } else {
+                        throw busy
+                    }
+                }
+                voices.start(jobId)
+                if (_ui.value.voiceCancelling) {
+                    runCatching { api.voiceCancel(jobId) }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                pendingSplitClipId = null
+                voices.stop()
+                _ui.update { it.copy(isolatingVoice = null, voiceCancelling = false) }
+                Log.w(TAG, "voice.analyse failed", error)
+                say(error.message ?: t(R.string.phoneJobs_didNotWork))
+            }
+        }
+    }
+
+    /** Cancels an active AI vocal model download or separation job cleanly. */
+    fun cancelVoiceIsolation() {
+        pendingSplitClipId = null
+        _ui.update { it.copy(voiceCancelling = true) }
+        val job = voices.job.orEmpty()
+        viewModelScope.launch {
+            try {
+                api.voiceCancel(job)
+            } catch (error: Exception) {
+                Log.w(TAG, "voice cancel failed", error)
+                voices.stop()
+                _ui.update { it.copy(isolatingVoice = null, voiceCancelling = false) }
+            }
+        }
+    }
+
+    private fun onVoice(event: JSONObject) {
+        when (event.optString("event")) {
+            "voice.progress" -> _ui.update {
+                if (it.voiceCancelling) it else it.copy(
+                    isolatingVoice = event.optBoolean("fetching", false) to event.optDouble("fraction", 0.0).toFloat().coerceIn(0f, 1f),
+                )
+            }
+            "voice.done" -> {
+                voices.stop()
+                val splitTarget = pendingSplitClipId
+                pendingSplitClipId = null
+                _ui.update {
+                    it.copy(
+                        isolatingVoice = null,
+                        voiceCancelling = false,
+                        voiceStatus = it.voiceStatus.copy(installed = true, busy = false),
+                    )
+                }
+                if (splitTarget != null) {
+                    change(t(R.string.vocalIso_splitBoth)) {
+                        val updated = api.voiceSplitTracks(path, splitTarget)
+                        say(t(R.string.vocalIso_splitDone))
+                        updated
+                    }
+                } else {
+                    viewModelScope.launch(Dispatchers.IO) { preview?.refresh() }
+                    val clipId = event.optString("clipId")
+                    if (clipId.isNotEmpty()) {
+                        say(t(R.string.vocalIso_appliedAi))
+                    } else {
+                        say(t(R.string.vocalIso_modelReady))
+                    }
+                }
+            }
+            "voice.failed" -> {
+                voices.stop()
+                pendingSplitClipId = null
+                _ui.update { it.copy(isolatingVoice = null, voiceCancelling = false) }
+                refreshVoiceStatus()
+                if (!event.wasCancelled()) say(event.errorMessage(t(R.string.phoneJobs_didNotWork)))
+            }
         }
     }
 
@@ -1069,11 +1363,12 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
      * its static transform via `setClipTransform`, one undo step at the end of the gesture.
      */
     fun setTransform(clipId: String, scale: Double, offsetX: Double, offsetY: Double, rotation: Double) {
-        val clip = _ui.value.view?.clip(clipId)
+        val currentView = _ui.value.view
+        val clip = currentView?.clip(clipId)
         val autoKey = clip != null && clip.duration > 0 && clip.keys.keys.any { it in TRANSFORM_KEYS }
         if (autoKey && clip != null) {
             val at = ((_ui.value.position - clip.start) / clip.duration).coerceIn(0.0, 1.0)
-            val ease = clip.easeAt(at, 0.5 / ((_ui.value.view?.fps ?: 30.0) * clip.duration))
+            val ease = clip.easeAt(at, 0.5 / ((currentView?.fps ?: 30.0) * clip.duration))
             val commands = listOf(
                 Commands.setClipKey(clipId, "scale", at, scale, ease),
                 Commands.setClipKey(clipId, "offsetX", at, offsetX, ease),
@@ -1082,7 +1377,21 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
             )
             change(t(R.string.phoneEditor_keyframe)) { apply(Commands.batch(commands)) }
         } else {
-            change(t(R.string.phoneEditor_move)) { apply(Commands.setClipTransform(clipId, scale, offsetX, offsetY, rotation)) }
+            val lane = clip?.let { c -> currentView?.tracks?.firstOrNull { it.id == c.trackId } }
+            val captions = lane?.captions
+            if (currentView != null && clip != null && lane != null && captions != null) {
+                // Moving/scaling/rotating one auto-caption automatically syncs layout across all linked captions on the same track.
+                val linked = currentView.clips.filter { it.trackId == lane.id && it.kind == ClipKind.Text }
+                val commands = mutableListOf<JSONObject>()
+                for (sibling in linked) {
+                    commands += Commands.setClipTransform(sibling.id, scale, offsetX, offsetY, rotation)
+                }
+                val updatedLook = JSONObject(captions.toString()).put("offsetY", offsetY)
+                commands += Commands.setCaptionLook(lane.id, updatedLook)
+                change(t(R.string.phoneEditor_move)) { apply(Commands.batch(commands)) }
+            } else {
+                change(t(R.string.phoneEditor_move)) { apply(Commands.setClipTransform(clipId, scale, offsetX, offsetY, rotation)) }
+            }
         }
     }
 
@@ -1169,6 +1478,113 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
+    /** Toggles keyframes for a specific property channel (`all`, `position`, `scale`, `rotation`, `opacity`, `volume`) at the playhead. */
+    fun toggleKeyframeChannel(channel: String, ease: List<Double> = EASE_LINEAR) {
+        if (channel == "all") {
+            toggleKeyframe(ease)
+            return
+        }
+        val clip = selectedClip() ?: return
+        if (clip.duration <= 0 || !clip.keyframeable) return
+        val props = channelProperties(clip, channel)
+        if (props.isEmpty()) return
+        val at = ((_ui.value.position - clip.start) / clip.duration).coerceIn(0.0, 1.0)
+        val tol = 0.5 / ((_ui.value.view?.fps ?: 30.0) * clip.duration)
+        val keyedInChannel = props.any { p -> clip.keys[p]?.any { kotlin.math.abs(it - at) <= tol } == true }
+        val commands = if (keyedInChannel) {
+            props.flatMap { p ->
+                (clip.keys[p] ?: emptyList())
+                    .filter { kotlin.math.abs(it - at) <= tol }
+                    .map { Commands.clearClipKey(clip.id, p, it) }
+            }
+        } else {
+            props.map { p -> Commands.setClipKey(clip.id, p, at, currentPropValue(clip, p, at), ease) }
+        }
+        if (commands.isNotEmpty()) {
+            change(t(R.string.phoneEditor_keyframe)) {
+                apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            }
+        }
+    }
+
+    /** Writes or updates a single property keyframe directly at the current playhead. */
+    fun setKeyframeValue(property: String, value: Double, ease: List<Double> = EASE_LINEAR) {
+        val clip = selectedClip() ?: return
+        if (clip.duration <= 0 || !clip.keyframeable) return
+        val at = ((_ui.value.position - clip.start) / clip.duration).coerceIn(0.0, 1.0)
+        change(t(R.string.phoneEditor_keyframe)) {
+            apply(Commands.setClipKey(clip.id, property, at, value, ease))
+        }
+    }
+
+    /** Updates easing for the chosen channel's keyframes at the playhead (creating a keyframe if absent). */
+    fun setKeyframeEaseForChannel(channel: String, ease: List<Double>) {
+        if (channel == "all") {
+            setKeyframeEase(ease)
+            return
+        }
+        val clip = selectedClip() ?: return
+        if (clip.duration <= 0 || !clip.keyframeable) return
+        val props = channelProperties(clip, channel)
+        if (props.isEmpty()) return
+        val at = ((_ui.value.position - clip.start) / clip.duration).coerceIn(0.0, 1.0)
+        val tol = 0.5 / ((_ui.value.view?.fps ?: 30.0) * clip.duration)
+        val existing = props.flatMap { p ->
+            (clip.keyPoints[p] ?: emptyList())
+                .filter { kotlin.math.abs(it.at - at) <= tol }
+                .map { pt -> Commands.setClipKey(clip.id, p, pt.at, pt.value, ease) }
+        }
+        val commands = existing.ifEmpty {
+            props.map { p -> Commands.setClipKey(clip.id, p, at, currentPropValue(clip, p, at), ease) }
+        }
+        if (commands.isNotEmpty()) {
+            change(t(R.string.phoneEditor_keyframe)) {
+                apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            }
+        }
+    }
+
+    /** Jumps the playhead directly to normalized keyframe instant [at] (`0..=1`) on the selected clip. */
+    fun jumpToKeyframeTime(at: Double) {
+        val clip = selectedClip() ?: return
+        if (clip.duration <= 0) return
+        scrubTo(clip.start + at.coerceIn(0.0, 1.0) * clip.duration)
+    }
+
+    /** Clears all keyframes on [channel] (or every channel when [channel] == `"all"`). */
+    fun clearChannelKeyframes(channel: String) {
+        if (channel == "all") {
+            clearAllKeyframes()
+            return
+        }
+        val clip = selectedClip() ?: return
+        val props = channelProperties(clip, channel).filter { clip.keys[it]?.isNotEmpty() == true }
+        if (props.isEmpty()) return
+        val commands = props.map { Commands.clearClipKeys(clip.id, it) }
+        change(t(R.string.phoneKeyframe_clearAll)) {
+            apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+        }
+    }
+
+    private fun channelProperties(clip: app.concat.editor.api.Clip, channel: String): List<String> = when (channel) {
+        "position" -> if (clip.placeable) listOf("offsetX", "offsetY") else emptyList()
+        "scale" -> if (clip.placeable) listOf("scale") else emptyList()
+        "rotation" -> if (clip.placeable) listOf("rotation") else emptyList()
+        "opacity" -> if (clip.placeable || clip.kind == ClipKind.Layer) listOf("opacity") else emptyList()
+        "volume" -> if (clip.kind.hasSound) listOf("volume") else emptyList()
+        else -> keyframePropertiesFor(clip, 0.0).map { it.first }
+    }
+
+    private fun currentPropValue(clip: app.concat.editor.api.Clip, property: String, at: Double): Double = when (property) {
+        "scale" -> clip.valueAt("scale", at, clip.scale)
+        "offsetX" -> clip.valueAt("offsetX", at, clip.offsetX)
+        "offsetY" -> clip.valueAt("offsetY", at, clip.offsetY)
+        "rotation" -> clip.valueAt("rotation", at, clip.rotation)
+        "opacity" -> clip.valueAt("opacity", at, clip.opacity)
+        "volume" -> clip.valueAt("volume", at, clip.volume)
+        else -> 0.0
+    }
+
     private fun keyframePropertiesFor(clip: app.concat.editor.api.Clip, at: Double): List<Pair<String, Double>> = when {
         clip.placeable -> listOf(
             "scale" to clip.valueAt("scale", at, clip.scale),
@@ -1194,6 +1610,31 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         change(t(R.string.clipInspector_background)) { apply(Commands.setTimelineBackground(view.timelineId, background)) }
     }
 
+    /** Updates the project-wide global rounded rectangle frame mask applied at the end of compositing. */
+    fun setProjectFrameMask(mask: ProjectFrameMask) {
+        change(t(R.string.frameMask_title)) { api.projectSetFrameMask(path, mask) }
+    }
+
+    /** Copies the current per-clip mask settings to every video & image clip on the main track in one undo step. */
+    fun applyMaskToAllClips(masks: org.json.JSONArray) {
+        val view = _ui.value.view ?: return
+        val mainId = view.tracks.getOrNull(mainTrackIndex(view))?.id
+        val targets = view.clips.filter { clip ->
+            (clip.kind == ClipKind.Video || clip.kind == ClipKind.Image) &&
+                (mainId == null || clip.trackId == mainId)
+        }
+        if (targets.isEmpty()) return
+        val commands = targets.map { clip ->
+            val copied = org.json.JSONArray(masks.toString())
+            Commands.updateClip(clip.id, JSONObject().put("masks", copied))
+        }
+        change(t(R.string.mask_applyAll)) {
+            val updated = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            say(t(R.string.mask_appliedAll, targets.size))
+            updated
+        }
+    }
+
     fun rename(name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
@@ -1217,18 +1658,58 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         select(clip?.id)
     }
 
+    /**
+     * Builds an atomic command batch updating [existing], the caption lane's shared look,
+     * AND every sibling caption clip on [lane] so font/style changes propagate across all
+     * linked auto-captions while preserving each caption's own words & timings.
+     */
+    private fun buildLinkedCaptionStyleBatch(
+        view: ProjectView,
+        existing: app.concat.editor.api.Clip,
+        lane: app.concat.editor.api.Track,
+        captions: JSONObject,
+        style: JSONObject,
+    ): List<JSONObject> {
+        val commands = mutableListOf<JSONObject>()
+        commands += Commands.updateClip(existing.id, JSONObject().put("text", JSONObject(style.toString())))
+        val laneStyle = JSONObject(style.toString()).apply {
+            put("content", "")
+            remove("words")
+            remove("runs")
+        }
+        val look = JSONObject(captions.toString()).put("style", laneStyle)
+        commands += Commands.setCaptionLook(lane.id, look)
+        for (sibling in view.clips) {
+            if (sibling.id == existing.id || sibling.trackId != lane.id || sibling.kind != ClipKind.Text) continue
+            val merged = JSONObject(sibling.text?.toString() ?: "{}")
+            val keepContent = merged.optString("content").ifBlank { sibling.name }
+            val keepWords = merged.optJSONArray("words")
+            val keepRuns = merged.optJSONArray("runs")
+            val styleKeys = style.keys()
+            while (styleKeys.hasNext()) {
+                val key = styleKeys.next()
+                if (key == "content" || key == "words" || key == "runs") continue
+                merged.put(key, style.get(key))
+            }
+            merged.put("content", keepContent)
+            if (keepWords != null) merged.put("words", keepWords)
+            if (keepRuns != null) merged.put("runs", keepRuns)
+            commands += Commands.updateClip(sibling.id, JSONObject().put("text", merged))
+        }
+        return commands
+    }
+
     /** A new title at the playhead, or the selected one restyled when [clipId] names it. */
     fun saveText(clipId: String?, content: String, fontSize: Double, color: String, fontWeight: Double? = null) {
         if (content.isBlank()) return
-        val existing = _ui.value.view?.clip(clipId)
-        val lane = existing?.let { clip -> _ui.value.view?.tracks?.firstOrNull { it.id == clip.trackId } }
+        val currentView = _ui.value.view
+        val existing = currentView?.clip(clipId)
+        val lane = existing?.let { clip -> currentView.tracks.firstOrNull { it.id == clip.trackId } }
         val captions = lane?.captions
         change(t(R.string.common_text)) {
-            if (existing != null && lane != null && captions != null) {
-                val words = Commands.updateClip(existing.id, JSONObject().put("text", Commands.textStyle(content, fontSize, color, existing.text, fontWeight)))
-                val style = Commands.textStyle("", fontSize, color, captions.optJSONObject("style"), fontWeight)
-                val look = JSONObject(captions.toString()).put("style", style)
-                apply(Commands.batch(listOf(words, Commands.setCaptionLook(lane.id, look))))
+            if (currentView != null && existing != null && lane != null && captions != null) {
+                val styled = Commands.textStyle(content, fontSize, color, existing.text, fontWeight)
+                apply(Commands.batch(buildLinkedCaptionStyleBatch(currentView, existing, lane, captions, styled)))
             } else if (existing != null) {
                 apply(Commands.updateClip(existing.id, JSONObject().put("text", Commands.textStyle(content, fontSize, color, existing.text, fontWeight))))
             } else {
@@ -1250,15 +1731,13 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         if (style.optString("content").isBlank()) return
         val effectiveId = clipId ?: liveCreatedTextId
         liveCreatedTextId = null
-        val existing = _ui.value.view?.clip(effectiveId)
-        val lane = existing?.let { clip -> _ui.value.view?.tracks?.firstOrNull { it.id == clip.trackId } }
+        val currentView = _ui.value.view
+        val existing = currentView?.clip(effectiveId)
+        val lane = existing?.let { clip -> currentView.tracks.firstOrNull { it.id == clip.trackId } }
         val captions = lane?.captions
         change(t(R.string.common_text)) {
-            if (existing != null && lane != null && captions != null) {
-                val words = Commands.updateClip(existing.id, JSONObject().put("text", JSONObject(style.toString())))
-                val laneStyle = JSONObject(style.toString()).put("content", "")
-                val look = JSONObject(captions.toString()).put("style", laneStyle)
-                apply(Commands.batch(listOf(words, Commands.setCaptionLook(lane.id, look))))
+            if (currentView != null && existing != null && lane != null && captions != null) {
+                apply(Commands.batch(buildLinkedCaptionStyleBatch(currentView, existing, lane, captions, style)))
             } else if (existing != null) {
                 apply(Commands.updateClip(existing.id, JSONObject().put("text", style)))
             } else {
@@ -1266,6 +1745,27 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                 view.createdId?.let { id -> _ui.update { it.copy(selected = id) } }
                 view
             }
+        }
+    }
+
+    /** Applies translated or bilingual text updates to one or many text/caption clips while keeping their exact template/style. */
+    fun applyTranslatedTexts(updates: List<Pair<String, String>>) {
+        val currentView = _ui.value.view ?: return
+        val commands = updates.mapNotNull { (clipId, newContent) ->
+            val clip = currentView.clip(clipId) ?: return@mapNotNull null
+            if (clip.kind != ClipKind.Text || newContent.isBlank()) return@mapNotNull null
+            val style = JSONObject(clip.text?.toString() ?: "{}")
+            style.put("content", newContent)
+            // Clear stale per-word timing runs so the full bilingual/translated lines paint cleanly in the same template.
+            style.remove("words")
+            style.remove("runs")
+            Commands.updateClip(clip.id, JSONObject().put("text", style))
+        }
+        if (commands.isEmpty()) return
+        change(t(R.string.translate_title)) {
+            val updated = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            say(t(R.string.translate_applied, commands.size))
+            updated
         }
     }
 
@@ -1305,6 +1805,95 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
                     Log.w(TAG, "setLightSource failed", error)
                 }
             }
+        }
+    }
+
+    /** Normalized `(x, y, w, h)` bounding box inside the full-frame texture for a clip (tight block for Text/Shape, full `[0,0,1,1]` for media). */
+    private fun cornerPinBoxFor(clip: app.concat.editor.api.Clip): DoubleArray {
+        if (clip.kind != ClipKind.Text && clip.kind != ClipKind.Shape) {
+            return doubleArrayOf(0.0, 0.0, 1.0, 1.0)
+        }
+        val b = _ui.value.bounds[clip.id]
+        if (b != null && b.width > 0.02 && b.height > 0.02) {
+            val bw = b.width.coerceIn(0.02, 1.5)
+            val bh = b.height.coerceIn(0.02, 1.5)
+            val bx = (0.5 + b.offsetX - bw * 0.5).coerceIn(-0.5, 1.0)
+            val by = (0.5 + b.offsetY - bh * 0.5).coerceIn(-0.5, 1.0)
+            return doubleArrayOf(bx, by, bw, bh)
+        }
+        val fontSize = (clip.text?.optDouble("fontSize", 0.09) ?: 0.09).coerceIn(0.03, 0.3)
+        val lines = (clip.text?.optString("content") ?: clip.name).lines().ifEmpty { listOf("Text") }
+        val bw = (lines.maxOf { it.length }.coerceAtLeast(1) * fontSize * 0.55 + 0.08).coerceIn(0.12, 0.96)
+        val bh = (lines.size * fontSize * 1.25 + 0.06).coerceIn(0.08, 0.92)
+        return doubleArrayOf(0.5 - bw * 0.5, 0.5 - bh * 0.5, bw, bh)
+    }
+
+    private fun buildCornerPinChain(clip: app.concat.editor.api.Clip, pin: CornerPinState): List<JSONObject> {
+        val kept = clip.videoEffects.filterNot { it.id == "concat.corner-pin" }.map { it.raw }.toMutableList()
+        if (pin.enabled && !pin.isIdentity) {
+            val box = cornerPinBoxFor(clip)
+            kept += JSONObject()
+                .put("id", "concat.corner-pin")
+                .put("enabled", true)
+                .put(
+                    "params",
+                    JSONObject()
+                        .put("tl_x", pin.tlX.toDouble().coerceIn(-1.0, 2.0))
+                        .put("tl_y", pin.tlY.toDouble().coerceIn(-1.0, 2.0))
+                        .put("tr_x", pin.trX.toDouble().coerceIn(-1.0, 2.0))
+                        .put("tr_y", pin.trY.toDouble().coerceIn(-1.0, 2.0))
+                        .put("br_x", pin.brX.toDouble().coerceIn(-1.0, 2.0))
+                        .put("br_y", pin.brY.toDouble().coerceIn(-1.0, 2.0))
+                        .put("bl_x", pin.blX.toDouble().coerceIn(-1.0, 2.0))
+                        .put("bl_y", pin.blY.toDouble().coerceIn(-1.0, 2.0))
+                        .put("box_x", box[0])
+                        .put("box_y", box[1])
+                        .put("box_w", box[2])
+                        .put("box_h", box[3]),
+                )
+        }
+        return kept
+    }
+
+    /** Live-streams 4-point corner pin drags smoothly through the conflated effect channel. */
+    fun liveUpdateCornerPin(pin: CornerPinState) {
+        val clip = selectedClip() ?: return
+        liveChains.trySend(Triple(clip.id, "videoEffects", buildCornerPinChain(clip, pin)))
+    }
+
+    /** Commits PixelLab 4-Point Corner Pin perspective (also syncs sibling auto-captions on the same caption lane). */
+    fun setClipCornerPin(pin: CornerPinState) {
+        val view = _ui.value.view ?: return
+        val clip = selectedClip() ?: return
+        val lane = view.tracks.firstOrNull { it.id == clip.trackId }
+        val targets = if (lane?.captions != null) {
+            view.clips.filter { it.trackId == lane.id && it.kind == ClipKind.Text }
+        } else {
+            listOf(clip)
+        }
+        val commands = targets.map { target ->
+            Commands.setChain(target.id, "videoEffects", buildCornerPinChain(target, pin))
+        }
+        change(t(R.string.textPanel_perspective)) {
+            apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+        }
+    }
+
+    /** Applies the current 4-point corner pin perspective to EVERY text clip on the timeline in one click. */
+    fun applyCornerPinToAllText(pin: CornerPinState) {
+        val view = _ui.value.view ?: return
+        val textClips = view.clips.filter { it.kind == ClipKind.Text }
+        if (textClips.isEmpty()) {
+            say(t(R.string.phoneText_noTextClips))
+            return
+        }
+        val commands = textClips.map { target ->
+            Commands.setChain(target.id, "videoEffects", buildCornerPinChain(target, pin))
+        }
+        change(t(R.string.textPanel_perspectiveApplyAll)) {
+            val updated = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+            say(t(R.string.textPanel_perspectiveAppliedAll, textClips.size))
+            updated
         }
     }
 
@@ -1712,6 +2301,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     fun close(done: () -> Unit) {
         if (closed) return done()
         closed = true
+        preloadJob?.cancel()
         saving?.cancel()
         val shown = preview
         preview = null
@@ -2050,11 +2640,17 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         private const val COVER_SIDE = 160
         /** How long the edits pause before they are written, as on the desktop. */
         private const val SAVE_PAUSE_MS = 1500L
+        const val FAST_VOCAL_KEEP_ID = "concat.vocal-isolate-fast"
+        const val FAST_VOCAL_REMOVE_ID = "concat.vocal-remove-fast"
         private val TRANSFORM_KEYS = setOf("scale", "offsetX", "offsetY", "rotation")
         val EASE_LINEAR = listOf(0.0, 0.0, 1.0, 1.0)
         val EASE_IN = listOf(0.42, 0.0, 1.0, 1.0)
         val EASE_OUT = listOf(0.0, 0.0, 0.58, 1.0)
         val EASE_SMOOTH = listOf(0.42, 0.0, 0.58, 1.0)
+        val EASE_FAST_SNAP = listOf(0.16, 1.0, 0.30, 1.0)
+        val EASE_SHARP_IN = listOf(0.70, 0.0, 0.84, 0.0)
+        val EASE_BOUNCE = listOf(0.34, 1.56, 0.64, 1.0)
+        val EASE_ELASTIC = listOf(0.68, -0.55, 0.27, 1.55)
 
         /** Guarantees HD output (>= 1080p on short side, keeping native if already >= HD, capped at 4096, even dims). */
         internal fun hdFrameSize(width: Int, height: Int): Pair<Int, Int> {

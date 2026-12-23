@@ -657,6 +657,142 @@ pub enum Request {
         /// Parent directory where the extracted project folder will be created.
         location: String,
     },
+    /// Reads the active sequence's global rounded frame mask (`projectFrameMask`).
+    #[serde(rename = "project.getFrameMask")]
+    ProjectGetFrameMask {
+        /// The project folder.
+        path: String,
+    },
+    /// Updates the active sequence's global rounded frame mask (`projectFrameMask`)
+    /// as a single undoable edit.
+    #[serde(rename = "project.setFrameMask")]
+    ProjectSetFrameMask {
+        /// The project folder.
+        path: String,
+        /// Global rounded frame mask parameters.
+        mask: ProjectFrameMaskWire,
+    },
+    /// Cancels an in-flight language/speech model download cleanly.
+    #[serde(rename = "models.cancel")]
+    ModelsCancel {
+        /// Optional model kind (`"transcriber"` or `"speech"`); cancels both if omitted.
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    /// Reports whether the on-demand 2-stems AI vocal isolation ONNX model is installed.
+    #[serde(rename = "voice.status")]
+    VoiceStatus,
+    /// Downloads the on-demand 2-stems AI vocal isolation ONNX model in the background.
+    #[serde(rename = "voice.download")]
+    VoiceDownload,
+    /// Runs AI 2-stems vocal separation (and fetches the model on demand if missing)
+    /// for `clip_id` (or all clips with AI voice isolation on the timeline).
+    #[serde(rename = "voice.analyse")]
+    VoiceAnalyse {
+        /// The project folder.
+        path: String,
+        /// Optional clip to separate; if omitted, separates every clip needing AI voice stems.
+        #[serde(default)]
+        clip_id: Option<String>,
+    },
+    /// Places the separated Vocals and Instrumental WAV stems onto 2 new audio tracks
+    /// beneath `clip_id` and mutes the original clip.
+    #[serde(rename = "voice.splitTracks")]
+    VoiceSplitTracks {
+        /// The project folder.
+        path: String,
+        /// The clip whose separated stems will become 2 audio tracks.
+        clip_id: String,
+    },
+    /// Cancels an in-flight AI vocal model download or separation job cleanly.
+    #[serde(rename = "voice.cancel")]
+    VoiceCancel {
+        /// The job id from `voice.download` or `voice.analyse` (or empty to cancel active).
+        #[serde(default)]
+        job: String,
+    },
+}
+
+/// Availability and download status of the on-demand 2-stems ONNX vocal isolation model.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceStatusInfo {
+    /// Whether both 2-stems ONNX networks (vocals + accompaniment) are installed locally.
+    pub installed: bool,
+    /// Combined download size in bytes of both networks (~39 MB).
+    pub size_bytes: u64,
+    /// Whether a voice download or separation job is currently running.
+    pub busy: bool,
+}
+
+/// Global project-level rounded rectangle frame mask parameters over JSON-RPC.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFrameMaskWire {
+    /// Whether the global rounded frame mask is active.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Corner radius (`0.0..=1.0`, fraction of shortest half-side).
+    #[serde(default = "default_frame_radius")]
+    pub corner_radius: f32,
+    /// Margin/inset from frame edges (`0.0..=0.45`).
+    #[serde(default)]
+    pub inset: f32,
+    /// Edge softness/feather (`0.0..=0.25`).
+    #[serde(default)]
+    pub feather: f32,
+    /// Optional inner border width (`0.0..=0.05`).
+    #[serde(default)]
+    pub border_width: f32,
+    /// Optional inner border colour (`#rrggbb` or `#rrggbbaa`).
+    #[serde(default = "default_frame_border")]
+    pub border_color: String,
+    /// Outside frame background colour (`#rrggbb` or `#rrggbbaa`, `#00000000` for transparent).
+    #[serde(default = "default_frame_bg")]
+    pub bg_color: String,
+}
+
+fn default_frame_radius() -> f32 {
+    0.14
+}
+
+fn default_frame_border() -> String {
+    "#ffffff".to_owned()
+}
+
+fn default_frame_bg() -> String {
+    "#000000".to_owned()
+}
+
+impl From<concat_export::frame_mask::ProjectFrameMask> for ProjectFrameMaskWire {
+    fn from(m: concat_export::frame_mask::ProjectFrameMask) -> Self {
+        Self {
+            enabled: m.enabled,
+            corner_radius: m.corner_radius,
+            inset: m.inset,
+            feather: m.feather,
+            border_width: m.border_width,
+            border_color: m.border_color,
+            bg_color: m.bg_color,
+        }
+    }
+}
+
+impl From<ProjectFrameMaskWire> for concat_export::frame_mask::ProjectFrameMask {
+    fn from(m: ProjectFrameMaskWire) -> Self {
+        concat_export::frame_mask::ProjectFrameMask {
+            enabled: m.enabled,
+            corner_radius: m.corner_radius,
+            inset: m.inset,
+            feather: m.feather,
+            border_width: m.border_width,
+            border_color: m.border_color,
+            bg_color: m.bg_color,
+        }
+        .sanitized()
+    }
 }
 
 fn default_one() -> f64 {
@@ -952,6 +1088,10 @@ pub enum Reply {
     BundleExported(BundleReport),
     /// [`Request::ProjectImportBundle`].
     Project(ProjectInfo),
+    /// [`Request::ProjectGetFrameMask`].
+    FrameMask(ProjectFrameMaskWire),
+    /// [`Request::VoiceStatus`].
+    VoiceStatus(VoiceStatusInfo),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -1737,6 +1877,42 @@ pub enum Event {
         /// Why.
         error: ApiError,
     },
+    /// An AI vocal isolation download or separation job moved on.
+    #[serde(rename = "voice.progress")]
+    VoiceProgress {
+        /// The job.
+        job: String,
+        /// The project folder (empty for a standalone model download).
+        path: String,
+        /// True while downloading the 2-stems ONNX model, false while separating audio.
+        fetching: bool,
+        /// Progress `0..=1`.
+        fraction: f32,
+    },
+    /// An AI vocal download or separation job finished.
+    #[serde(rename = "voice.done")]
+    VoiceDone {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+        /// The separated clip id (empty for standalone model download).
+        clip_id: String,
+        /// Path to the separated vocals stem WAV if produced.
+        vocals_path: String,
+        /// Path to the separated instrumental stem WAV if produced.
+        instrumental_path: String,
+    },
+    /// An AI vocal download or separation job failed or was cancelled.
+    #[serde(rename = "voice.failed")]
+    VoiceFailed {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+        /// Why.
+        error: ApiError,
+    },
 }
 
 impl Event {
@@ -1774,7 +1950,10 @@ impl Event {
             | Event::SpeechFailed { job, .. }
             | Event::ReverseProgress { job, .. }
             | Event::ReverseDone { job, .. }
-            | Event::ReverseFailed { job, .. } => job,
+            | Event::ReverseFailed { job, .. }
+            | Event::VoiceProgress { job, .. }
+            | Event::VoiceDone { job, .. }
+            | Event::VoiceFailed { job, .. } => job,
         }
     }
 }

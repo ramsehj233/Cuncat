@@ -66,7 +66,7 @@ use concat_doc::Tick;
 use concat_doc::model::{
     Animated, Blend, BrushTool, Content, Cover, CutoutMode, Ease, Effect, Entry, Item, ItemId, Key,
     Lane, LaneId, Mask, MaskMode, MaskShape, MaskSource, Media, MediaId, MediaKind, Model, Motion,
-    Sequence, SequenceId, Subject, Take, TimeMap,
+    Sequence, SequenceId, Subject, Take, TimeMap, VoiceKind,
 };
 use serde_json::{Map, Value, json};
 
@@ -129,6 +129,11 @@ fn timeline(document: &Model, id: SequenceId, sequence: &Sequence, showing: bool
     out.insert(
         "video".into(),
         serde_json::to_value(wire::VideoSettings::of(&sequence.frame)).unwrap_or_default(),
+    );
+    let mask = concat_export::frame_mask::read_from_sequence(sequence);
+    out.insert(
+        "frameMask".into(),
+        serde_json::to_value(mask).unwrap_or_default(),
     );
     if showing {
         // The index walks the stack from the bottom, as the app lists it.
@@ -334,6 +339,21 @@ fn clip(document: &Model, id: ItemId, item: &Item) -> Value {
                 subject,
                 feather: cut.feather,
                 strokes,
+            })
+            .unwrap_or_default(),
+        );
+    }
+    if let Some(voice) = &item.sound.voice {
+        let kind = match voice.kind {
+            VoiceKind::Vocals => wire::VoiceKind::Vocals,
+            _ => wire::VoiceKind::Speech,
+        };
+        put(
+            "voice",
+            serde_json::to_value(wire::VoiceMix {
+                kind,
+                voice: voice.voice,
+                background: voice.background,
             })
             .unwrap_or_default(),
         );

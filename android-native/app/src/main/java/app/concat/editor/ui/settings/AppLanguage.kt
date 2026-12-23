@@ -23,24 +23,38 @@ object AppLanguage {
     private const val PREFS = "app.concat.editor.language"
     private const val KEY = "tag"
 
-    /** The picked language's tag (`de`, `pt-BR`), or null for the phone's language. */
-    fun picked(context: Context): String? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.getSystemService(LocaleManager::class.java).applicationLocales
-                .takeUnless { it.isEmpty }?.get(0)?.toLanguageTag()
-        } else {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+    /** Normalizes legacy Android/Java tags (`in`, `in-ID`, `id-ID` -> `id`; `iw` -> `he`). */
+    fun normalizeTag(tag: String?): String? {
+        val clean = tag?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val lower = clean.lowercase(Locale.ROOT)
+        return when {
+            lower == "in" || lower == "in-id" || lower == "id-id" -> "id"
+            lower == "iw" || lower == "iw-il" || lower == "he-il" -> "he"
+            else -> clean
         }
+    }
+
+    /** The picked language's tag (`id`, `en`, `de`, `pt-BR`), or null for the phone's language. */
+    fun picked(context: Context): String? =
+        normalizeTag(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.getSystemService(LocaleManager::class.java).applicationLocales
+                    .takeUnless { it.isEmpty }?.get(0)?.toLanguageTag()
+            } else {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+            },
+        )
 
     /** Picks [tag], or the phone's language for null, and redraws [activity] in it. */
     fun pick(activity: Activity, tag: String?) {
+        val normalized = normalizeTag(tag)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // The system applies it to the running app as a configuration change.
             activity.getSystemService(LocaleManager::class.java).applicationLocales =
-                if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
+                if (normalized == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(normalized)
             return
         }
-        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, tag).apply()
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, normalized).apply()
         apply(activity.applicationContext)
         activity.recreate()
     }
@@ -49,6 +63,7 @@ object AppLanguage {
     fun wrap(base: Context): Context {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return base
         val locales = chosenLocales(base) ?: return base
+        Locale.setDefault(locales[0])
         val config = Configuration(base.resources.configuration).apply { setLocales(locales) }
         return base.createConfigurationContext(config)
     }
@@ -64,6 +79,6 @@ object AppLanguage {
     }
 
     private fun chosenLocales(context: Context): LocaleList? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        normalizeTag(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
             ?.let { LocaleList.forLanguageTags(it) }
 }

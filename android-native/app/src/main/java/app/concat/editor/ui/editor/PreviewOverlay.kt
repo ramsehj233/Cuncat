@@ -5,20 +5,32 @@ package app.concat.editor.ui.editor
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -35,11 +47,14 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.concat.editor.R
 import app.concat.editor.api.Clip
 import app.concat.editor.api.ClipBounds
 import app.concat.editor.api.ClipKind
 import app.concat.editor.api.ProjectView
+import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.icons.ConcatIcons
 import app.concat.editor.ui.theme.ConcatColors
 import app.concat.editor.ui.theme.Motion
@@ -781,5 +796,272 @@ fun SplitCompareOverlay(
         drawCircle(Color.Black.copy(alpha = 0.5f), 15.dp.toPx(), mid)
         drawCircle(Color.White, 13.dp.toPx(), mid)
         drawCircle(ConcatColors.accent, 6.dp.toPx(), mid)
+    }
+}
+
+/** Normalized 4-point corner pin perspective state (`-1.0..2.0` relative to the text/layer box). */
+data class CornerPinState(
+    val enabled: Boolean = false,
+    val tlX: Float = 0f,
+    val tlY: Float = 0f,
+    val trX: Float = 1f,
+    val trY: Float = 0f,
+    val brX: Float = 1f,
+    val brY: Float = 1f,
+    val blX: Float = 0f,
+    val blY: Float = 1f,
+) {
+    val isIdentity: Boolean
+        get() = abs(tlX) < 0.005f && abs(tlY) < 0.005f &&
+            abs(trX - 1f) < 0.005f && abs(trY) < 0.005f &&
+            abs(brX - 1f) < 0.005f && abs(brY - 1f) < 0.005f &&
+            abs(blX) < 0.005f && abs(blY - 1f) < 0.005f
+
+    fun withCorner(index: Int, x: Float, y: Float): CornerPinState {
+        val cx = x.coerceIn(-1f, 2f)
+        val cy = y.coerceIn(-1f, 2f)
+        return when (index) {
+            0 -> copy(enabled = true, tlX = cx, tlY = cy)
+            1 -> copy(enabled = true, trX = cx, trY = cy)
+            2 -> copy(enabled = true, brX = cx, brY = cy)
+            else -> copy(enabled = true, blX = cx, blY = cy)
+        }
+    }
+
+    companion object {
+        val IDENTITY = CornerPinState()
+
+        fun fromClip(clip: Clip?): CornerPinState {
+            val fx = clip?.videoEffects?.firstOrNull { it.id == "concat.corner-pin" } ?: return IDENTITY
+            return CornerPinState(
+                enabled = fx.enabled,
+                tlX = (fx.params["tl_x"] ?: 0.0).toFloat().coerceIn(-1f, 2f),
+                tlY = (fx.params["tl_y"] ?: 0.0).toFloat().coerceIn(-1f, 2f),
+                trX = (fx.params["tr_x"] ?: 1.0).toFloat().coerceIn(-1f, 2f),
+                trY = (fx.params["tr_y"] ?: 0.0).toFloat().coerceIn(-1f, 2f),
+                brX = (fx.params["br_x"] ?: 1.0).toFloat().coerceIn(-1f, 2f),
+                brY = (fx.params["br_y"] ?: 1.0).toFloat().coerceIn(-1f, 2f),
+                blX = (fx.params["bl_x"] ?: 0.0).toFloat().coerceIn(-1f, 2f),
+                blY = (fx.params["bl_y"] ?: 1.0).toFloat().coerceIn(-1f, 2f),
+            )
+        }
+    }
+}
+
+/**
+ * Forward projective 3x3 homography mapping unit square `[0,1]^2` -> 4 screen points `(p0, p1, p2, p3)`.
+ * Used to render a true perspective-warped 6x4 PixelLab grid over the video preview.
+ */
+private fun evalForwardHomography(
+    p0: Offset,
+    p1: Offset,
+    p2: Offset,
+    p3: Offset,
+): ((Float, Float) -> Offset)? {
+    val dx1 = (p1.x - p2.x).toDouble()
+    val dx2 = (p3.x - p2.x).toDouble()
+    val sx = (p0.x - p1.x + p2.x - p3.x).toDouble()
+    val dy1 = (p1.y - p2.y).toDouble()
+    val dy2 = (p3.y - p2.y).toDouble()
+    val sy = (p0.y - p1.y + p2.y - p3.y).toDouble()
+    val denom = dx1 * dy2 - dx2 * dy1
+    if (!denom.isFinite() || abs(denom) < 1e-6) return null
+    val g = (sx * dy2 - sy * dx2) / denom
+    val h = (dx1 * sy - dy1 * sx) / denom
+    val a = p1.x - p0.x + g * p1.x
+    val b = p3.x - p0.x + h * p3.x
+    val c = p0.x.toDouble()
+    val d = p1.y - p0.y + g * p1.y
+    val e = p3.y - p0.y + h * p3.y
+    val f = p0.y.toDouble()
+    return { u, v ->
+        val w = g * u + h * v + 1.0
+        if (abs(w) < 1e-5) {
+            Offset(
+                ((1f - u) * (1f - v) * p0.x + u * (1f - v) * p1.x + u * v * p2.x + (1f - u) * v * p3.x),
+                ((1f - u) * (1f - v) * p0.y + u * (1f - v) * p1.y + u * v * p2.y + (1f - u) * v * p3.y),
+            )
+        } else {
+            Offset(((a * u + b * v + c) / w).toFloat(), ((d * u + e * v + f) / w).toFloat())
+        }
+    }
+}
+
+/**
+ * PixelLab-style interactive 4-Point Perspective overlay:
+ * renders 4 freely draggable corner handles, a true projective 6x4 perspective grid,
+ * and floating Confirm (✓) / Cancel (✕) action buttons right over the video preview.
+ */
+@Composable
+fun PerspectivePinOverlay(
+    view: ProjectView,
+    clip: Clip,
+    position: Double,
+    bounds: Map<String, ClipBounds>,
+    initial: CornerPinState,
+    onLiveChange: (CornerPinState) -> Unit,
+    onConfirm: (CornerPinState) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    var state by remember(clip.id, initial) { mutableStateOf(initial) }
+    var activeHandle by remember { mutableIntStateOf(-1) }
+    val curView by rememberUpdatedState(view)
+    val curClip by rememberUpdatedState(clip)
+    val curPosition by rememberUpdatedState(position)
+    val curBounds by rememberUpdatedState(bounds)
+    val curLive by rememberUpdatedState(onLiveChange)
+
+    Box(modifier.fillMaxSize()) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(clip.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val frameSize = Size(size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
+                    val box = boxOf(curView, curClip, Placement.of(curClip, curPosition), frameSize, curBounds)
+                    val bw = max(box.width, 24f)
+                    val bh = max(box.height, 24f)
+                    val s = state
+                    val pts = listOf(
+                        box.localPoint((s.tlX - 0.5f) * bw, (s.tlY - 0.5f) * bh),
+                        box.localPoint((s.trX - 0.5f) * bw, (s.trY - 0.5f) * bh),
+                        box.localPoint((s.brX - 0.5f) * bw, (s.brY - 0.5f) * bh),
+                        box.localPoint((s.blX - 0.5f) * bw, (s.blY - 0.5f) * bh),
+                    )
+                    val reach = 32.dp.toPx()
+                    var picked = -1
+                    var bestDist = reach
+                    for (i in pts.indices) {
+                        val d = (down.position - pts[i]).getDistance()
+                        if (d < bestDist) {
+                            bestDist = d
+                            picked = i
+                        }
+                    }
+                    if (picked < 0) return@awaitEachGesture
+                    down.consume()
+                    activeHandle = picked
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.pressed } ?: break
+                        change.consume()
+                        val local = box.unrotate(change.position)
+                        val nx = (local.x / bw + 0.5f).coerceIn(-1f, 2f)
+                        val ny = (local.y / bh + 0.5f).coerceIn(-1f, 2f)
+                        val next = state.withCorner(picked, nx, ny)
+                        state = next
+                        curLive(next)
+                    }
+                    activeHandle = -1
+                }
+            },
+        ) {
+            val box = boxOf(view, clip, Placement.of(clip, position), size, bounds)
+            val bw = max(box.width, 24f)
+            val bh = max(box.height, 24f)
+            val p0 = box.localPoint((state.tlX - 0.5f) * bw, (state.tlY - 0.5f) * bh)
+            val p1 = box.localPoint((state.trX - 0.5f) * bw, (state.trY - 0.5f) * bh)
+            val p2 = box.localPoint((state.brX - 0.5f) * bw, (state.brY - 0.5f) * bh)
+            val p3 = box.localPoint((state.blX - 0.5f) * bw, (state.blY - 0.5f) * bh)
+
+            // Subtle reference outline of original text box
+            val orig = box.corners
+            val origPath = Path().apply {
+                moveTo(orig[0].x, orig[0].y)
+                lineTo(orig[1].x, orig[1].y)
+                lineTo(orig[2].x, orig[2].y)
+                lineTo(orig[3].x, orig[3].y)
+                close()
+            }
+            drawPath(
+                origPath,
+                Color.White.copy(alpha = 0.28f),
+                style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))),
+            )
+
+            // Projective-warped 6x4 translucent perspective grid (PixelLab style)
+            val map = evalForwardHomography(p0, p1, p2, p3)
+            val cols = 6
+            val rows = 4
+            val gridColor = Color.White.copy(alpha = 0.42f)
+            val gridStroke = 1.dp.toPx()
+            if (map != null) {
+                for (c in 1 until cols) {
+                    val u = c.toFloat() / cols
+                    val a = map(u, 0f)
+                    val b = map(u, 1f)
+                    drawLine(gridColor, a, b, strokeWidth = gridStroke)
+                }
+                for (r in 1 until rows) {
+                    val v = r.toFloat() / rows
+                    val a = map(0f, v)
+                    val b = map(1f, v)
+                    drawLine(gridColor, a, b, strokeWidth = gridStroke)
+                }
+            } else {
+                // Degenerate/collinear fallback: bilinear lines
+                for (c in 1 until cols) {
+                    val u = c.toFloat() / cols
+                    val a = Offset(p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u)
+                    val b = Offset(p3.x + (p2.x - p3.x) * u, p3.y + (p2.y - p3.y) * u)
+                    drawLine(gridColor, a, b, strokeWidth = gridStroke)
+                }
+                for (r in 1 until rows) {
+                    val v = r.toFloat() / rows
+                    val a = Offset(p0.x + (p3.x - p0.x) * v, p0.y + (p3.y - p0.y) * v)
+                    val b = Offset(p1.x + (p2.x - p1.x) * v, p1.y + (p2.y - p1.y) * v)
+                    drawLine(gridColor, a, b, strokeWidth = gridStroke)
+                }
+            }
+
+            // Warped outer quad frame
+            val quad = Path().apply {
+                moveTo(p0.x, p0.y)
+                lineTo(p1.x, p1.y)
+                lineTo(p2.x, p2.y)
+                lineTo(p3.x, p3.y)
+                close()
+            }
+            drawPath(quad, Color.Black.copy(alpha = 0.55f), style = Stroke(width = 3.5.dp.toPx()))
+            drawPath(quad, ConcatColors.accent, style = Stroke(width = 1.8.dp.toPx()))
+
+            // 4 draggable circular corner handles
+            val handles = listOf(p0, p1, p2, p3)
+            handles.forEachIndexed { idx, pt ->
+                val active = idx == activeHandle
+                if (active) {
+                    drawCircle(ConcatColors.accent.copy(alpha = 0.30f), 22.dp.toPx(), pt)
+                }
+                drawCircle(Color.Black.copy(alpha = 0.55f), 13.dp.toPx(), pt)
+                drawCircle(Color.White, 11.dp.toPx(), pt)
+                drawCircle(if (active) Color(0xFF00E5FF) else ConcatColors.accent, 6.5.dp.toPx(), pt)
+            }
+        }
+
+        // Floating Cancel (✕) and Confirm (✓) buttons at top-right of the preview
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .border(1.dp, ConcatColors.lineStrong, CircleShape)
+                    .clickable(onClickLabel = stringResource(R.string.common_cancel), onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) {
+                ConcatIcon(ConcatIcons.Close, tint = Color.White, size = 18.dp, label = stringResource(R.string.common_cancel))
+            }
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(ConcatColors.accent)
+                    .clickable(onClickLabel = stringResource(R.string.phoneCommon_done)) { onConfirm(state) },
+                contentAlignment = Alignment.Center,
+            ) {
+                ConcatIcon(ConcatIcons.Check, tint = ConcatColors.onAccent, size = 18.dp, label = stringResource(R.string.phoneCommon_done))
+            }
+        }
     }
 }

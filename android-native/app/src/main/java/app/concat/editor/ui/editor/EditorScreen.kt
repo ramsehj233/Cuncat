@@ -94,6 +94,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.concat.editor.api.Clip
 import app.concat.editor.api.ClipKind
+import app.concat.editor.api.ProjectFrameMask
 import app.concat.editor.api.ProjectView
 import app.concat.editor.concat
 import app.concat.editor.ui.components.AccentButton
@@ -118,10 +119,10 @@ import org.json.JSONObject
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, Splice, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, VocalIsolation, Splice, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.Splice, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.VocalIsolation, Panel.Splice, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -178,6 +179,9 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     var saveDialog by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var inlineEdit by remember { mutableStateOf<String?>(null) }
+    var perspectiveEditing by remember { mutableStateOf(false) }
+    var perspectiveSnapshot by remember { mutableStateOf<CornerPinState?>(null) }
+    var translatingClipId by remember { mutableStateOf<String?>(null) }
 
     // Pause when the app is covered; save when it is no longer seen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -195,6 +199,11 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     }
     BackHandler {
         when {
+            perspectiveEditing -> {
+                perspectiveSnapshot?.let(model::setClipCornerPin)
+                perspectiveEditing = false
+                perspectiveSnapshot = null
+            }
             inlineEdit != null -> inlineEdit = null
             fullscreen -> fullscreen = false
             panel != null -> panel = null
@@ -298,6 +307,45 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                     Box(Modifier.size(w, h).background(Color.Black)) {
                         PreviewSurface(model, Modifier.fillMaxSize())
                         if (ui.previewSlower) SlowerPreviewNote(Modifier.align(Alignment.BottomCenter))
+                        ui.preloading?.let { (fraction, label) ->
+                            val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+                            Row(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 10.dp, start = 10.dp, end = 10.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.84f))
+                                    .border(1.dp, ConcatColors.line, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "$label · $pct%",
+                                        style = ConcatType.caption,
+                                        color = ConcatColors.fg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { fraction.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                        color = ConcatColors.accent,
+                                        trackColor = ConcatColors.raised,
+                                    )
+                                }
+                                Text(
+                                    stringResource(R.string.phonePreload_skip),
+                                    style = ConcatType.caption,
+                                    color = ConcatColors.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { model.dismissPreload() }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                         ui.cuttingOut?.let { (fetching, fraction) ->
                             val pct = (fraction * 100f).toInt().coerceIn(0, 100)
                             Row(
@@ -352,10 +400,66 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 )
                             }
                         }
+                        if (ui.cuttingOut == null) {
+                            ui.isolatingVoice?.let { (fetching, fraction) ->
+                                val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+                                Row(
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.Black.copy(alpha = 0.82f))
+                                        .border(1.dp, ConcatColors.line, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            if (ui.voiceCancelling) {
+                                                stringResource(R.string.common_cancel) + "…"
+                                            } else {
+                                                stringResource(
+                                                    if (fetching) R.string.vocalIso_downloading else R.string.vocalIso_separating,
+                                                    pct,
+                                                )
+                                            },
+                                            style = ConcatType.caption,
+                                            color = ConcatColors.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (fraction <= 0.005f && !ui.voiceCancelling) {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                                color = ConcatColors.accent,
+                                                trackColor = ConcatColors.raised,
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                progress = { fraction.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                                color = ConcatColors.accent,
+                                                trackColor = ConcatColors.raised,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        stringResource(R.string.common_cancel),
+                                        style = ConcatType.caption,
+                                        color = if (ui.voiceCancelling) ConcatColors.fgMuted else ConcatColors.accent,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(enabled = !ui.voiceCancelling) { model.cancelVoiceIsolation() }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
                         PreviewOverlay(
                             view = view,
                             position = ui.position,
-                            selected = if (inlineEdit != null) null else ui.selected,
+                            selected = if (inlineEdit != null || perspectiveEditing) null else ui.selected,
                             mainTrackId = mainTrackId,
                             bounds = ui.bounds,
                             onSelect = {
@@ -372,6 +476,26 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 model.setLook(R.string.mask_title, JSONObject().put("masks", masks))
                             },
                         )
+                        if (perspectiveEditing && selected != null) {
+                            PerspectivePinOverlay(
+                                view = view,
+                                clip = selected,
+                                position = ui.position,
+                                bounds = ui.bounds,
+                                initial = CornerPinState.fromClip(selected),
+                                onLiveChange = model::liveUpdateCornerPin,
+                                onConfirm = { finalPin ->
+                                    model.setClipCornerPin(finalPin)
+                                    perspectiveEditing = false
+                                    perspectiveSnapshot = null
+                                },
+                                onCancel = {
+                                    perspectiveSnapshot?.let(model::setClipCornerPin)
+                                    perspectiveEditing = false
+                                    perspectiveSnapshot = null
+                                },
+                            )
+                        }
                         if (panel == Panel.Effects && selected != null) {
                             val lightIdx = selected.videoEffects.indexOfLast { it.enabled && it.id in DIRECTIONAL_LIGHT_IDS }
                             if (lightIdx >= 0) {
@@ -472,12 +596,45 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                             val close = { panel = null }
                             when (shownPanel) {
                                 Panel.Speed -> selected?.let { SpeedPanel(it, model::setSpeed, close) }
-                                Panel.Volume -> selected?.let { VolumePanel(it, model::setVolume, model::toggleMute, model::detachAudio, model::setAudioProcessor, close) }
+                                Panel.Volume -> selected?.let {
+                                    VolumePanel(
+                                        clip = it,
+                                        onApply = model::setVolume,
+                                        onMute = model::toggleMute,
+                                        onDetachAudio = model::detachAudio,
+                                        onOpenVocalIsolation = { panel = Panel.VocalIsolation },
+                                        onAudioProcessor = model::setAudioProcessor,
+                                        onClose = close,
+                                    )
+                                }
+                                Panel.VocalIsolation -> selected?.takeIf { it.kind.hasSound }?.let {
+                                    VocalIsolationPanel(
+                                        clip = it,
+                                        voiceStatus = ui.voiceStatus,
+                                        isolating = ui.isolatingVoice,
+                                        cancelling = ui.voiceCancelling,
+                                        onRefreshStatus = model::refreshVoiceStatus,
+                                        onDownloadModel = model::downloadVoiceModel,
+                                        onApply = model::applyVocalIsolation,
+                                        onReset = model::resetVocalIsolation,
+                                        onCancel = model::cancelVoiceIsolation,
+                                        onClose = close,
+                                    )
+                                }
                                 Panel.Splice -> selected?.let { SplicePanel(it, model::setBlend, model::setOpacity, close) }
                                 Panel.Opacity -> selected?.let { OpacityPanel(it, model::setOpacity, close) }
                                 Panel.Fade -> selected?.let { FadePanel(it, model::setFades, close) }
                                 Panel.Crop -> selected?.let { CropPanel(it, { patch -> model.setLook(R.string.clipInspector_crop, patch) }, close) }
-                                Panel.Mask -> selected?.let { MaskPanel(it, { patch -> model.setLook(R.string.mask_title, patch) }, close) }
+                                Panel.Mask -> selected?.let {
+                                    MaskPanel(
+                                        clip = it,
+                                        frameMask = view?.frameMask ?: ProjectFrameMask(),
+                                        onApply = { patch -> model.setLook(R.string.mask_title, patch) },
+                                        onApplyAllClips = model::applyMaskToAllClips,
+                                        onFrameMask = model::setProjectFrameMask,
+                                        onClose = close,
+                                    )
+                                }
                                 Panel.Stabilize -> selected?.let { StabilizePanel(it, ui.stabilizing, model::setStabilize, model::cancelStabilize, close) }
                                 Panel.Cutout -> selected?.let { CutoutPanel(it, ui.cuttingOut, ui.cutoutCancelling, model::setCutout, model::cancelCutout, model::setChromaKey, close) }
                                 Panel.Animation -> selected?.let { AnimationPanel(it, { patch -> model.setLook(R.string.phoneClipLook_animation, patch) }, close) }
@@ -486,11 +643,13 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                         clip = clip,
                                         position = ui.position,
                                         fps = view?.fps ?: 30.0,
-                                        onToggle = model::toggleKeyframe,
+                                        onToggleChannel = model::toggleKeyframeChannel,
+                                        onSetValue = model::setKeyframeValue,
+                                        onJumpTo = model::jumpToKeyframeTime,
                                         onPrev = model::jumpToPrevKeyframe,
                                         onNext = model::jumpToNextKeyframe,
-                                        onEase = model::setKeyframeEase,
-                                        onClearAll = model::clearAllKeyframes,
+                                        onEaseChannel = model::setKeyframeEaseForChannel,
+                                        onClearChannel = model::clearChannelKeyframes,
                                         onClose = close,
                                     )
                                 }
@@ -531,7 +690,19 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                             onSave = { style -> model.saveTextFull(clip?.id, style) },
                                             onApplyToAll = model::applyStyleToAllText,
                                             onPerspective = model::setClipPerspective,
-                                            onClose = close,
+                                            perspectiveEditing = perspectiveEditing,
+                                            onTogglePerspectiveOverlay = { on ->
+                                                if (on) perspectiveSnapshot = CornerPinState.fromClip(clip)
+                                                perspectiveEditing = on
+                                            },
+                                            onCornerPin = model::setClipCornerPin,
+                                            onApplyCornerPinAll = model::applyCornerPinToAllText,
+                                            onOpenTranslate = clip?.let { c -> { translatingClipId = c.id } },
+                                            onClose = {
+                                                perspectiveEditing = false
+                                                perspectiveSnapshot = null
+                                                close()
+                                            },
                                             caption = isCaption,
                                         )
                                     }
@@ -548,7 +719,7 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                     catalogueAdjust = false
                                     catalogueShelf = Shelf.Transitions
                                 }, onClose = close)
-                                Panel.Aspect -> view?.let { v -> AspectPanel(v, { model.setAspect(it.width, it.height) }, close) }
+                                Panel.Aspect -> view?.let { v -> AspectPanel(v, { model.setAspect(it.width, it.height) }, model::setProjectFrameMask, close) }
                                 Panel.Background -> BackgroundPanel(model::setBackground, close)
                                 Panel.Cover -> CoverPanel(
                                     ui.cover,
@@ -699,6 +870,32 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 }
             },
         )
+    }
+    translatingClipId?.let { targetId ->
+        val clip = view?.clip(targetId)
+        if (clip == null || clip.kind != ClipKind.Text) {
+            translatingClipId = null
+        } else {
+            val trackTexts = view.clips
+                .filter { it.trackId == clip.trackId && it.kind == ClipKind.Text }
+                .sortedBy { it.start }
+            val singleText = clip.text?.optString("content")?.ifBlank { clip.name } ?: clip.name
+            val trackContents = trackTexts.map { c -> c.text?.optString("content")?.ifBlank { c.name } ?: c.name }
+            TranslateTextDialog(
+                sourceTexts = listOf(singleText),
+                allTrackTexts = trackContents,
+                onApply = { translated, applyAll ->
+                    val updates = if (applyAll) {
+                        trackTexts.map { it.id }.zip(translated)
+                    } else {
+                        listOf(clip.id to (translated.firstOrNull() ?: singleText))
+                    }
+                    model.applyTranslatedTexts(updates)
+                    translatingClipId = null
+                },
+                onDismiss = { translatingClipId = null },
+            )
+        }
     }
 }
 
@@ -961,6 +1158,26 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
             Menu.Audio -> listOf(
                 Tool(ConcatIcons.ChevronLeft, "") { a.setMenu(Menu.Root) },
                 Tool(ConcatIcons.Import, stringResource(R.string.sounds_sounds), onClick = a.addAudio),
+                Tool(
+                    ConcatIcons.Music,
+                    stringResource(R.string.studio_detachAudio),
+                    enabled = a.view?.clips?.any { it.kind == ClipKind.Video } == true,
+                    onClick = m::detachAudio,
+                ),
+                Tool(
+                    ConcatIcons.Waveform,
+                    stringResource(R.string.vocalIso_title),
+                    enabled = a.view?.clips?.any { it.kind.hasSound } == true,
+                ) {
+                    val soundClip = a.view?.clips?.firstOrNull { it.kind.hasSound }
+                    if (soundClip != null) {
+                        a.selectMain()
+                        if (a.view.clip(m.ui.value.selected)?.kind?.hasSound != true) {
+                            m.select(soundClip.id)
+                        }
+                        a.openPanel(Panel.VocalIsolation)
+                    }
+                },
                 Tool(ConcatIcons.Mic, stringResource(R.string.voiceover_title), active = panel == Panel.Voiceover, onClick = open(Panel.Voiceover)),
                 Tool(ConcatIcons.Waveform, stringResource(R.string.speech_textToSpeech), active = panel == Panel.Speech, onClick = open(Panel.Speech)),
                 Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)),
@@ -1003,6 +1220,7 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
             add(Tool(ConcatIcons.SpeedConstant, stringResource(R.string.common_speed), active = panel == Panel.Speed, onClick = open(Panel.Speed)))
         }
         if (sound) add(Tool(ConcatIcons.Volume, stringResource(R.string.phoneCommon_volume), active = panel == Panel.Volume, onClick = open(Panel.Volume)))
+        if (sound) add(Tool(ConcatIcons.Waveform, stringResource(R.string.vocalIso_title), active = panel == Panel.VocalIsolation || selected.hasVocalIsolation, onClick = open(Panel.VocalIsolation)))
         if (selected.kind == ClipKind.Video) add(Tool(ConcatIcons.Music, stringResource(R.string.studio_detachAudio), onClick = m::detachAudio))
         if (sound) add(Tool(ConcatIcons.Curves, stringResource(R.string.motion_fade), active = panel == Panel.Fade, onClick = open(Panel.Fade)))
         if (selected.keyframeable) {

@@ -1363,11 +1363,146 @@ impl Catalogue {
             .filter(|applied| applied.enabled)
             .filter_map(|applied| {
                 let custom_lut = applied.lut.as_deref().and_then(load_external_lut);
+                let mut resolved = params_of(applied);
+                if applied.id == "concat.corner-pin" {
+                    enrich_corner_pin_params(&mut resolved);
+                }
                 self.get(&applied.id)?
-                    .pass_with_lut(&params_of(applied), reveal_map.clone(), custom_lut)
+                    .pass_with_lut(&resolved, reveal_map.clone(), custom_lut)
             })
             .collect()
     }
+}
+
+/// Solves the 3x3 inverse projective homography for `concat.corner-pin` on the
+/// CPU (no `unwrap`, safe against singular or collinear corner quads) and
+/// writes the scale-normalized matrix `h00..h22` + `h_valid` into `values`.
+fn enrich_corner_pin_params(values: &mut BTreeMap<String, f64>) {
+    let get = |k: &str, d: f64| values.get(k).copied().filter(|v| v.is_finite()).unwrap_or(d);
+    let bx = get("box_x", 0.0);
+    let by = get("box_y", 0.0);
+    let bw = get("box_w", 1.0).clamp(0.02, 2.0);
+    let bh = get("box_h", 1.0).clamp(0.02, 2.0);
+
+    let p0 = (
+        bx + get("tl_x", 0.0).clamp(-1.0, 2.0) * bw,
+        by + get("tl_y", 0.0).clamp(-1.0, 2.0) * bh,
+    );
+    let p1 = (
+        bx + get("tr_x", 1.0).clamp(-1.0, 2.0) * bw,
+        by + get("tr_y", 0.0).clamp(-1.0, 2.0) * bh,
+    );
+    let p2 = (
+        bx + get("br_x", 1.0).clamp(-1.0, 2.0) * bw,
+        by + get("br_y", 1.0).clamp(-1.0, 2.0) * bh,
+    );
+    let p3 = (
+        bx + get("bl_x", 0.0).clamp(-1.0, 2.0) * bw,
+        by + get("bl_y", 1.0).clamp(-1.0, 2.0) * bh,
+    );
+
+    if let Some(m) = solve_unit_to_quad_inverse(p0, p1, p2, p3) {
+        let keys = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"];
+        for (k, v) in keys.iter().zip(m.iter()) {
+            values.insert((*k).to_owned(), *v);
+        }
+        values.insert("h_valid".to_owned(), 1.0);
+    } else {
+        for (k, v) in [
+            ("h00", 1.0),
+            ("h01", 0.0),
+            ("h02", 0.0),
+            ("h10", 0.0),
+            ("h11", 1.0),
+            ("h12", 0.0),
+            ("h20", 0.0),
+            ("h21", 0.0),
+            ("h22", 1.0),
+            ("h_valid", 0.0),
+        ] {
+            values.insert(k.to_owned(), v);
+        }
+    }
+}
+
+/// Computes `H_inv` mapping destination quad `(p0, p1, p2, p3)` back to the
+/// unit square `[(0,0), (1,0), (1,1), (0,1)]`, scale-normalized into `[-1, 1]`
+/// with positive `q.z` at the quad centroid. Returns `None` if singular or
+/// if any 3 corners are collinear.
+fn solve_unit_to_quad_inverse(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+) -> Option<[f64; 9]> {
+    let cross2 = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| -> f64 {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    for (a, b, c) in [(p0, p1, p2), (p1, p2, p3), (p2, p3, p0), (p3, p0, p1)] {
+        if cross2(a, b, c).abs() < 1e-7 {
+            return None;
+        }
+    }
+
+    let dx1 = p1.0 - p2.0;
+    let dx2 = p3.0 - p2.0;
+    let sx = p0.0 - p1.0 + p2.0 - p3.0;
+    let dy1 = p1.1 - p2.1;
+    let dy2 = p3.1 - p2.1;
+    let sy = p0.1 - p1.1 + p2.1 - p3.1;
+
+    let denom = dx1 * dy2 - dx2 * dy1;
+    if !denom.is_finite() || denom.abs() < 1e-9 {
+        return None;
+    }
+    let g = (sx * dy2 - sy * dx2) / denom;
+    let h = (dx1 * sy - dy1 * sx) / denom;
+    let a = p1.0 - p0.0 + g * p1.0;
+    let b = p3.0 - p0.0 + h * p3.0;
+    let c = p0.0;
+    let d = p1.1 - p0.1 + g * p1.1;
+    let e = p3.1 - p0.1 + h * p3.1;
+    let f = p0.1;
+
+    let det = a * (e - f * h) - b * (d - f * g) + c * (d * h - e * g);
+    if !det.is_finite() || det.abs() < 1e-10 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let mut m = [
+        (e - f * h) * inv,
+        (c * h - b) * inv,
+        (b * f - c * e) * inv,
+        (f * g - d) * inv,
+        (a - c * g) * inv,
+        (c * d - a * f) * inv,
+        (d * h - e * g) * inv,
+        (b * g - a * h) * inv,
+        (a * e - b * d) * inv,
+    ];
+    if !m.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+
+    // Ensure q.z > 0 at quad centroid so the horizon test `q.z > 1e-5` keeps the front face.
+    let cx = (p0.0 + p1.0 + p2.0 + p3.0) * 0.25;
+    let cy = (p0.1 + p1.1 + p2.1 + p3.1) * 0.25;
+    let cz = m[6] * cx + m[7] * cy + m[8];
+    if cz < 0.0 {
+        for v in &mut m {
+            *v = -*v;
+        }
+    }
+
+    // Projective matrices are scale-invariant: normalize into [-1, 1] for crisp f32 GPU math.
+    let scale = m.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if scale < 1e-12 || !scale.is_finite() {
+        return None;
+    }
+    for v in &mut m {
+        *v /= scale;
+    }
+    Some(m)
 }
 
 /// Loads and caches an external `.cube` 3D LUT file safely (never panics;

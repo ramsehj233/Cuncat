@@ -126,6 +126,13 @@ class FakeEngineBridge(context: Context) : EngineBridge {
         "clips.bounds" -> session(request).let { session -> fakeBounds(session) }
         "models.download" -> modelsDownload(request.getString("kind"), request.getString("id"))
         "models.delete" -> JSONObject().also { setDownloaded(request.getString("id"), false) }
+        "models.cancel" -> JSONObject()
+        "voice.status" -> JSONObject().put("installed", true).put("sizeBytes", 40_000_000L).put("busy", false)
+        "voice.download", "voice.analyse" -> JSONObject().put("job", "j${nextJob++}").put("path", request.optString("path")).put("output", "")
+        "voice.splitTracks" -> session(request).let { session -> edit(session) { null } }
+        "voice.cancel" -> JSONObject().also { cancelled += request.optString("job") }
+        "project.getFrameMask" -> JSONObject().put("enabled", false)
+        "project.setFrameMask" -> session(request).let { session -> edit(session) { null } }
         "captions.transcribe" -> transcribe(request)
         "captions.place" -> session(request).let { session -> edit(session) { placeCaptions(session, request) } }
         "captions.cancel", "speech.cancel" -> JSONObject().also { cancelled += request.getString("job") }

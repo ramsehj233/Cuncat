@@ -86,8 +86,18 @@ data class TextTemplate(
     val backgroundRadius: Double = 0.015,
 )
 
-/** 24 curated CapCut-style text templates using bundled fonts. */
+/** 34 curated CapCut-style text templates (including 10 CapCut Pro signatures) using bundled fonts. */
 val TEXT_TEMPLATES = listOf(
+    TextTemplate("concat.capcut-viral-yellow", "Viral Kuning", "VIRAL", "Archivo Black", 900.0, 0.115, textCase = "upper", color = "#ffe600", strokeWidth = 0.018, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.capcut-gold-foil", "CapCut Gold", "ROYAL", "Cinzel Decorative", 700.0, 0.105, textCase = "upper", color = "#f6d365", strokeWidth = 0.008, strokeColor = "#5a3b00", shadow = true),
+    TextTemplate("concat.capcut-podcast-pop", "Podcast Pop", "PODCAST", "Plus Jakarta Sans", 700.0, 0.072, textCase = "upper", color = "#0a0c10", background = "#c8ff2ee8", backgroundRadius = 0.022, shadow = false),
+    TextTemplate("concat.capcut-vogue-lux", "Vogue Luxury", "ÉLITE", "Bodoni Moda", 700.0, 0.115, italic = true, color = "#fff8ee", shadow = true),
+    TextTemplate("concat.capcut-esports-cyber", "Cyber Esports", "MVP", "Chakra Petch", 700.0, 0.105, textCase = "upper", color = "#00f0ff", strokeWidth = 0.012, strokeColor = "#0a1026", background = "#091024cc", backgroundRadius = 0.012, shadow = true),
+    TextTemplate("concat.capcut-reel-clean", "Reels Clean", "Daily", "Urbanist", 700.0, 0.078, color = "#ffffff", background = "#12141ac8", backgroundRadius = 0.026, shadow = false),
+    TextTemplate("concat.capcut-anime-shock", "Anime Impact", "BOOM!", "Passion One", 700.0, 0.135, textCase = "upper", color = "#ffffff", strokeWidth = 0.018, strokeColor = "#ff1744", shadow = true),
+    TextTemplate("concat.capcut-horror-drip", "Horror Night", "SCARY", "Creepster", 400.0, 0.125, textCase = "upper", color = "#ff2438", strokeWidth = 0.012, strokeColor = "#120000", shadow = true),
+    TextTemplate("concat.capcut-vintage-film", "Vintage Film", "1998", "Cormorant Garamond", 700.0, 0.095, italic = true, color = "#f5e6c8", shadow = true),
+    TextTemplate("concat.capcut-street-hype", "Street Hype", "HYPE", "Unbounded", 700.0, 0.098, textCase = "upper", color = "#ff7b00", strokeWidth = 0.014, strokeColor = "#ffffff", shadow = true),
     TextTemplate("concat.youtube-bold", "YouTube Bold", "WATCH", "Montserrat", 900.0, 0.11, textCase = "upper", color = "#ffe01b", strokeWidth = 0.016, strokeColor = "#000000", shadow = true),
     TextTemplate("concat.neon-cyan", "Neon Cyan", "NEON", "Orbitron", 700.0, 0.10, textCase = "upper", color = "#00f5ff", strokeWidth = 0.010, strokeColor = "#003866", shadow = true),
     TextTemplate("concat.cinematic-gold", "Cinematic Gold", "CINEMA", "Cinzel", 600.0, 0.10, textCase = "upper", color = "#f2cf7e", shadow = true),

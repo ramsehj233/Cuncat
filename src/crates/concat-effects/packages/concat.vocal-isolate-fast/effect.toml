@@ -1,0 +1,20 @@
+[effect]
+id = "concat.vocal-isolate-fast"
+name = "Isolate Vocals (Fast DSP)"
+kind = "audio"
+category = "Voice"
+order = 43
+intensity = "strength"
+description = "Real-time vocal isolation: high-pass filter, Mid/Side music reduction, 1-4 kHz vocal EQ boost, and light noise gate."
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "highpass=f={fixed(75 + strength / 100 * 65, 0)},stereotools=slev={fixed(1 - strength / 100 * 0.85, 2)}:mlev={fixed(1 + strength / 100 * 0.18, 2)},equalizer=f=1800:t=q:w=1.2:g={fixed(strength / 100 * 5, 2)},equalizer=f=3200:t=q:w=1.4:g={fixed(strength / 100 * 4, 2)},lowpass=f={fixed(16000 - strength / 100 * 7500, 0)},agate=threshold={fixed(0.001 + strength / 100 * 0.018, 4)}:ratio={fixed(1.2 + strength / 100 * 2.5, 1)}:attack=8:release=140,alimiter=limit=0.95"

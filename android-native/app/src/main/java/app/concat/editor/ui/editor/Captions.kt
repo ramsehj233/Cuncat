@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,7 +85,7 @@ import org.json.JSONObject
 
 /** The languages offered; null is "find it by ear". */
 val CAPTION_LANGUAGES: List<Pair<String?, Int>> = listOf(
-    null to R.string.common_auto, "en" to R.string.phoneCaptions_english, "es" to R.string.speech_spanish, "fr" to R.string.speech_french,
+    null to R.string.common_auto, "id" to R.string.phoneCaptions_indonesian, "en" to R.string.phoneCaptions_english, "es" to R.string.speech_spanish, "fr" to R.string.speech_french,
     "de" to R.string.phoneCaptions_german, "pt" to R.string.speech_portuguese, "it" to R.string.speech_italian, "nl" to R.string.phoneCaptions_dutch,
     "ar" to R.string.phoneCaptions_arabic, "hi" to R.string.speech_hindi, "ur" to R.string.phoneCaptions_urdu, "tr" to R.string.phoneCaptions_turkish,
     "ru" to R.string.phoneCaptions_russian, "ja" to R.string.speech_japanese, "ko" to R.string.phoneCaptions_korean, "zh" to R.string.speech_chinese,
@@ -218,6 +219,16 @@ class CaptionsViewModel(application: Application, private val path: String) : An
         ui.copy(segments = ui.segments.mapIndexed { i, segment -> if (i == index) segment.copy(text = text) else segment })
     }
 
+    /** Replaces every heard segment's text (e.g. translated or bilingual lines) while keeping its timestamps and chosen caption template. */
+    fun replaceSegmentTexts(texts: List<String>) = _ui.update { ui ->
+        ui.copy(
+            segments = ui.segments.mapIndexed { i, segment ->
+                val updated = texts.getOrNull(i) ?: segment.text
+                segment.copy(text = updated, words = null)
+            },
+        )
+    }
+
     fun discard() = _ui.update { it.copy(step = CaptionsStep.Setup, segments = emptyList()) }
 
     /** The words, as corrected, over their clip as titles. */
@@ -241,6 +252,7 @@ fun CaptionsSheet(captions: CaptionsViewModel, editor: EditorViewModel, preferCl
     val models by store.state.collectAsStateWithLifecycle()
     val view = editorUi.view
     val sound: List<Clip> = view?.clips?.filter { it.kind.hasSound } ?: emptyList()
+    var translating by remember { mutableStateOf(false) }
 
     // A SubRip file, placed low on the frame at the middle size.
     val pickSubtitles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -281,7 +293,7 @@ fun CaptionsSheet(captions: CaptionsViewModel, editor: EditorViewModel, preferCl
                         }, captions::chooseClip)
                     }
                     SectionLabel(stringResource(R.string.phoneCaptions_speechModel))
-                    ModelPicker(models.info.transcribers, ui.model, models.downloads, { captions.chooseModel(it.id) }, store::download)
+                    ModelPicker(models.info.transcribers, ui.model, models.downloads, { captions.chooseModel(it.id) }, store::download, store::cancel)
                     val englishOnly = models.info.transcribers.firstOrNull { it.id == ui.model }?.englishOnly == true
                     if (!englishOnly) {
                         SectionLabel(stringResource(R.string.common_language))
@@ -331,6 +343,11 @@ fun CaptionsSheet(captions: CaptionsViewModel, editor: EditorViewModel, preferCl
                             }
                         }
                     }
+                    OutlinedButton(
+                        onClick = { translating = true },
+                        enabled = ui.segments.any { it.text.isNotBlank() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.translate_bilingualButton)) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = captions::discard, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.phoneCaptions_discard)) }
                         Button(
@@ -343,6 +360,17 @@ fun CaptionsSheet(captions: CaptionsViewModel, editor: EditorViewModel, preferCl
             }
             Spacer(Modifier.navigationBarsPadding().padding(bottom = 8.dp))
         }
+    }
+    if (translating && ui.segments.isNotEmpty()) {
+        TranslateTextDialog(
+            sourceTexts = ui.segments.map { it.text },
+            defaultSourceLang = ui.language ?: "auto",
+            onApply = { updated, _ ->
+                captions.replaceSegmentTexts(updated)
+                translating = false
+            },
+            onDismiss = { translating = false },
+        )
     }
 }
 

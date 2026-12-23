@@ -11,11 +11,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.concat.editor.api.ClipKind
 import app.concat.editor.api.ConcatApi
 import app.concat.editor.api.Peaks
+import app.concat.editor.api.ProjectView
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -46,6 +52,10 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
     }
     private val nearest = object : LruCache<RangeKey, ImageBitmap>(STRIP_BYTES / 4) {
         override fun sizeOf(key: RangeKey, value: ImageBitmap) = value.width * value.height * 4
+    }
+    /** Height-independent stand-in populated by [prewarmProject] so any screen density shows thumbnails immediately. */
+    private val warmed = object : LruCache<Triple<String, Double, Double>, ImageBitmap>(STRIP_BYTES / 4) {
+        override fun sizeOf(key: Triple<String, Double, Double>, value: ImageBitmap) = value.width * value.height * 4
     }
     private val peaks = LruCache<String, Peaks>(48)
     private val pending = HashSet<Any>()
@@ -85,6 +95,7 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
                     if (image != null) {
                         strips.put(key, image)
                         nearest.put(key.range, image)
+                        warmed.put(Triple(key.file, key.from, key.to), image)
                         version++
                     } else if (!paused) {
                         refused += key
@@ -99,7 +110,7 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
                 }
             }
         }
-        return nearest.get(key.range)
+        return nearest.get(key.range) ?: warmed.get(Triple(key.file, key.from, key.to))
     }
 
     /** [file]'s sound outline, or null while it loads. */
@@ -131,10 +142,103 @@ class MediaCache(private val api: ConcatApi, private val scope: CoroutineScope) 
         return null
     }
 
+    /**
+     * Pre-warms initial timeline filmstrips and audio waveforms right after a project opens
+     * so scrolling, trimming, and playback start smoothly with zero initial stutter.
+     * Runs strictly sequentially through [gate] with a tight clip cap to stay memory-safe on mobile.
+     */
+    suspend fun prewarmProject(
+        projectPath: String,
+        view: ProjectView,
+        onProgress: (Float) -> Unit = {},
+    ) {
+        val visualJobs = view.clips
+            .asSequence()
+            .filter { it.kind == ClipKind.Video || it.kind == ClipKind.Image }
+            .sortedBy { it.start }
+            .mapNotNull { clip ->
+                val file = view.mediaOf(clip)?.path?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val from = if (clip.kind == ClipKind.Image) 0.0 else round2(clip.sourceStart)
+                val to = if (clip.kind == ClipKind.Image) 0.0 else round2(clip.sourceStart + clip.duration * clip.speed)
+                val count = if (clip.kind == ClipKind.Image) 1 else 8
+                StripKey(file, from, to, count, MAX_STRIP_HEIGHT)
+            }
+            .distinct()
+            .take(PREWARM_VISUAL_LIMIT)
+            .toList()
+
+        val audioFiles = view.clips
+            .asSequence()
+            .filter { it.kind == ClipKind.Audio || it.kind == ClipKind.Video }
+            .sortedBy { it.start }
+            .mapNotNull { clip -> view.mediaOf(clip)?.path?.takeIf { it.isNotBlank() } }
+            .distinct()
+            .take(PREWARM_AUDIO_LIMIT)
+            .toList()
+
+        val total = visualJobs.size + audioFiles.size
+        if (total == 0) {
+            onProgress(1f)
+            return
+        }
+
+        var done = 0
+        for (key in visualJobs) {
+            currentCoroutineContext().ensureActive()
+            if (strips.get(key) == null && warmed.get(Triple(key.file, key.from, key.to)) == null) {
+                try {
+                    val image = gate.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        val bytes = api.mediaFilmstrip(key.file, key.from, key.to, key.count, key.height)
+                        withContext(Dispatchers.Default) {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }
+                    }
+                    if (image != null) {
+                        strips.put(key, image)
+                        nearest.put(key.range, image)
+                        warmed.put(Triple(key.file, key.from, key.to), image)
+                        withContext(Dispatchers.Main) { version++ }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "prewarm strip skipped for ${key.file}: ${error.message}")
+                }
+            }
+            done++
+            onProgress(done.toFloat() / total)
+        }
+
+        for (file in audioFiles) {
+            currentCoroutineContext().ensureActive()
+            if (peaks.get(file) == null) {
+                try {
+                    val outline = gate.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        api.mediaPeaks(projectPath, file, PER_SECOND)
+                    }
+                    peaks.put(file, outline)
+                    withContext(Dispatchers.Main) { version++ }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "prewarm peaks skipped for $file: ${error.message}")
+                }
+            }
+            done++
+            onProgress(done.toFloat() / total)
+        }
+    }
+
+    private fun round2(value: Double) = (value * 100).roundToInt() / 100.0
+
     companion object {
         private const val TAG = "concat-media"
         private const val STRIP_BYTES = 24 * 1024 * 1024
         private const val MAX_STRIP_HEIGHT = 72
+        private const val PREWARM_VISUAL_LIMIT = 6
+        private const val PREWARM_AUDIO_LIMIT = 4
         const val PER_SECOND = 20
 
         /** The strip counts asked for: capped at 24 so newly imported videos load fast without stuttering playback. */

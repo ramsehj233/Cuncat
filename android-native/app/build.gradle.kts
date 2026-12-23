@@ -178,8 +178,14 @@ abstract class ConcatLocales : DefaultTask() {
             out.resolve(qualifier(code)).apply { mkdirs() }.resolve("strings.xml").writeText(body.toString())
         }
         // The languages, as the picker in Settings lists them: each in its
-        // own words, English first.
-        val ordered = languages.sortedBy { if (it.first == "en") "" else it.first }
+        // own words, English and Indonesian first for instant access.
+        val ordered = languages.sortedBy {
+            when (it.first) {
+                "en" -> "0"
+                "id" -> "1"
+                else -> "2${it.first}"
+            }
+        }
         val list = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string-array name=\"concat_language_tags\" translatable=\"false\">\n")
         ordered.forEach { list.append("        <item>${it.first}</item>\n") }
         list.append("    </string-array>\n    <string-array name=\"concat_language_names\" translatable=\"false\">\n")

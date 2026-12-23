@@ -933,6 +933,16 @@ pub enum Command {
         /// The background; a blur is held to 0 to 1.
         background: Background,
     },
+    /// `setTimelineField`: stores or clears a forward-compatible residual field
+    /// on a sequence (e.g. `projectFrameMask`).
+    SetTimelineField {
+        /// The sequence.
+        sequence: SequenceId,
+        /// The residual field name.
+        key: String,
+        /// Raw JSON value, or `None` to remove the key.
+        value: Option<crate::model::Raw>,
+    },
     /// `setTimelineLinkage`: whether its other lanes follow its main
     /// lane.
     SetTimelineLinkage {
@@ -1072,6 +1082,7 @@ impl Command {
             Command::RemoveTimeline { .. } => "Delete timeline",
             Command::SetTimelineVideo { .. } => "Timeline format",
             Command::SetTimelineBackground { .. } => "Timeline background",
+            Command::SetTimelineField { .. } => "Timeline frame mask",
             Command::SetTimelineLinkage { .. } => "Link lanes",
             Command::RenameTimeline { .. } => "Rename timeline",
             Command::SelectTimeline { .. } => "Switch timeline",
@@ -1491,6 +1502,16 @@ impl Ed<'_> {
                 let background = look::tidy_background(background);
                 self.sequence_mut(*sequence, |s| s.background = background)
             }
+            C::SetTimelineField {
+                sequence,
+                key,
+                value,
+            } => self.sequence_mut(*sequence, |s| {
+                s.residual.fields.retain(|(k, _)| k != key);
+                if let Some(raw) = value {
+                    s.residual.fields.push((key.clone(), raw.clone()));
+                }
+            }),
             C::SetTimelineLinkage { sequence, on } => {
                 self.sequence_mut(*sequence, |s| s.linkage = *on)
             }

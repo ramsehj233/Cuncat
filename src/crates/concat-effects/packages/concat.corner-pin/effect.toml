@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.corner-pin"
+name = "Corner Pin Perspective"
+kind = "effect"
+category = "Distort"
+shelves = ["Featured"]
+order = 4
+description = "PixelLab-style 4-point corner pin perspective with CPU-solved 3x3 inverse homography and perspective-correct WGSL sampling."
+
+[[param]]
+key = "tl_x"
+label = "Top-Left X"
+min = -1.0
+max = 2.0
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "tl_y"
+label = "Top-Left Y"
+min = -1.0
+max = 2.0
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "tr_x"
+label = "Top-Right X"
+min = -1.0
+max = 2.0
+default = 1.0
+step = 0.005
+
+[[param]]
+key = "tr_y"
+label = "Top-Right Y"
+min = -1.0
+max = 2.0
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "br_x"
+label = "Bottom-Right X"
+min = -1.0
+max = 2.0
+default = 1.0
+step = 0.005
+
+[[param]]
+key = "br_y"
+label = "Bottom-Right Y"
+min = -1.0
+max = 2.0
+default = 1.0
+step = 0.005
+
+[[param]]
+key = "bl_x"
+label = "Bottom-Left X"
+min = -1.0
+max = 2.0
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "bl_y"
+label = "Bottom-Left Y"
+min = -1.0
+max = 2.0
+default = 1.0
+step = 0.005
+
+[[param]]
+key = "box_x"
+label = "Bounds X"
+min = -1.0
+max = 1.0
+default = 0.0
+step = 0.001
+
+[[param]]
+key = "box_y"
+label = "Bounds Y"
+min = -1.0
+max = 1.0
+default = 0.0
+step = 0.001
+
+[[param]]
+key = "box_w"
+label = "Bounds Width"
+min = 0.02
+max = 2.0
+default = 1.0
+step = 0.001
+
+[[param]]
+key = "box_h"
+label = "Bounds Height"
+min = 0.02
+max = 2.0
+default = 1.0
+step = 0.001
+
+[[param]]
+key = "h00"
+label = "H00"
+min = -10000.0
+max = 10000.0
+default = 1.0
+step = 0.0001
+
+[[param]]
+key = "h01"
+label = "H01"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h02"
+label = "H02"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h10"
+label = "H10"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h11"
+label = "H11"
+min = -10000.0
+max = 10000.0
+default = 1.0
+step = 0.0001
+
+[[param]]
+key = "h12"
+label = "H12"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h20"
+label = "H20"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h21"
+label = "H21"
+min = -10000.0
+max = 10000.0
+default = 0.0
+step = 0.0001
+
+[[param]]
+key = "h22"
+label = "H22"
+min = -10000.0
+max = 10000.0
+default = 1.0
+step = 0.0001
+
+[[param]]
+key = "h_valid"
+label = "Valid"
+min = 0.0
+max = 1.0
+default = 1.0
+step = 1.0
+
+[wgsl]
+entry = "effect.wgsl"

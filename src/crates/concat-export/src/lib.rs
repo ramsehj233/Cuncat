@@ -23,6 +23,7 @@
 mod ahead;
 pub mod chains;
 pub mod flatten;
+pub mod frame_mask;
 #[cfg(test)]
 mod handle_tests;
 pub mod parts;

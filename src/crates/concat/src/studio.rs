@@ -2125,6 +2125,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::RemoveTimeline { .. } => "Delete timeline",
         Command::SetTimelineVideo { .. } => "Project settings",
         Command::SetTimelineBackground { .. } => "Canvas background",
+        Command::SetTimelineField { .. } => "Project frame mask",
         Command::SetTimelineLinkage { on: true, .. } => "Linkage on",
         Command::SetTimelineLinkage { .. } => "Linkage off",
         Command::RenameTimeline { .. } => "Rename timeline",

@@ -67,6 +67,16 @@ impl Book {
                 status.stage = Some("cutout".to_owned());
                 status.fraction = f64::from(*fraction).clamp(0.0, 1.0);
             }
+            Event::VoiceProgress {
+                fetching, fraction, ..
+            } => {
+                status.stage = Some(if *fetching {
+                    "download".to_owned()
+                } else {
+                    "voice".to_owned()
+                });
+                status.fraction = f64::from(*fraction).clamp(0.0, 1.0);
+            }
             Event::StabilizeProgress { fraction, .. } => {
                 status.stage = Some("stabilize".to_owned());
                 status.fraction = f64::from(*fraction).clamp(0.0, 1.0);
@@ -108,7 +118,8 @@ impl Book {
             | Event::SpeechFailed { error, .. }
             | Event::ReverseFailed { error, .. }
             | Event::StabilizeFailed { error, .. }
-            | Event::CutoutFailed { error, .. } => {
+            | Event::CutoutFailed { error, .. }
+            | Event::VoiceFailed { error, .. } => {
                 status.state = if error.code == ErrorCode::Cancelled {
                     JobState::Cancelled
                 } else {
@@ -125,7 +136,8 @@ impl Book {
             Event::CaptionsDone { .. }
             | Event::ModelsDone { .. }
             | Event::StabilizeDone { .. }
-            | Event::CutoutDone { .. } => {
+            | Event::CutoutDone { .. }
+            | Event::VoiceDone { .. } => {
                 status.state = JobState::Done;
                 status.fraction = 1.0;
             }

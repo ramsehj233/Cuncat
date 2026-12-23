@@ -96,6 +96,26 @@ pub fn clips_of(
             }
         }
     }
+    // Global project rounded frame mask: applied once at the very top of the
+    // compositing stack over all existing and future clips, text, and overlays.
+    let global_mask = crate::frame_mask::read_from_sequence(seq);
+    if global_mask.enabled {
+        let max_end = lanes
+            .iter()
+            .flat_map(|lane_id| model.items.index().on_lane(*lane_id))
+            .filter_map(|(id, _, _)| model.items.get(id).filter(|_| wanted(id)))
+            .map(|item| secs(item.start) + len(item.len))
+            .fold(0.0_f64, f64::max);
+        if max_end > 0.0 {
+            let mut mask_layer = ExportClip::blank(ClipKind::Layer, 0.0, max_end, lanes.len() + 1);
+            mask_layer.muted = true;
+            mask_layer.volume = 0.0;
+            mask_layer.opacity = 1.0;
+            mask_layer.has_audio = Some(false);
+            mask_layer.effects = vec![global_mask.to_applied_filter()];
+            out.push(mask_layer);
+        }
+    }
     out
 }
 

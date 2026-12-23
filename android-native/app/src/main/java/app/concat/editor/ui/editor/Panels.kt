@@ -3,6 +3,7 @@
 
 package app.concat.editor.ui.editor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +46,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -64,7 +69,10 @@ import app.concat.editor.api.ClipKind
 import app.concat.editor.api.Commands
 import app.concat.editor.api.PackageInfo
 import app.concat.editor.api.ParamInfo
+import app.concat.editor.api.ProjectFrameMask
 import app.concat.editor.api.ProjectView
+import app.concat.editor.api.VoiceStatusInfo
+import app.concat.editor.ui.components.AccentButton
 import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.components.GhostButton
@@ -130,6 +138,7 @@ fun VolumePanel(
     onApply: (Double) -> Unit,
     onMute: () -> Unit,
     onDetachAudio: () -> Unit,
+    onOpenVocalIsolation: () -> Unit = {},
     onAudioProcessor: (packageId: String, enabled: Boolean, params: Map<String, Double>) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -190,6 +199,11 @@ fun VolumePanel(
                     onAudioProcessor("concat.loudness", loudness == null, mapOf("target" to -23.0))
                 },
             )
+            ChoiceChip(
+                stringResource(R.string.vocalIso_title),
+                selected = clip.hasVocalIsolation,
+                onClick = onOpenVocalIsolation,
+            )
         }
         if (denoise != null) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -225,6 +239,251 @@ fun VolumePanel(
                 { "${it.toInt()}%" },
                 onChange = { enhanceAmount = it },
                 onDone = { onAudioProcessor("concat.enhance-voice", true, mapOf("amount" to enhanceAmount.toDouble())) },
+            )
+        }
+    }
+}
+
+/**
+ * Flexible Vocal Isolation & Voice Filter studio:
+ * - Row 1 (Engine): Fast (EQ / Real-time DSP, zero download) | AI (Offline ONNX 2-Stems, download-on-demand)
+ * - Row 2 (Output): Keep Vocals | Instrumental | Split 2 Tracks (AI mode only)
+ * - Strength slider (0%–100%), Apply, Reset, and non-blocking background progress + Cancel.
+ */
+@Composable
+fun VocalIsolationPanel(
+    clip: Clip,
+    voiceStatus: VoiceStatusInfo,
+    isolating: Pair<Boolean, Float>?,
+    cancelling: Boolean,
+    onRefreshStatus: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onApply: (engineMode: String, isolationMode: String, strength: Int) -> Unit,
+    onReset: () -> Unit,
+    onCancel: () -> Unit,
+    onClose: () -> Unit,
+) {
+    LaunchedEffect(Unit) { onRefreshStatus() }
+
+    val existingFastKeep = clip.filters.firstOrNull { it.id == EditorViewModel.FAST_VOCAL_KEEP_ID && it.enabled }
+    val existingFastRemove = clip.filters.firstOrNull { it.id == EditorViewModel.FAST_VOCAL_REMOVE_ID && it.enabled }
+    val existingAi = clip.voice
+
+    val initEngine = if (existingAi != null) "ai" else "fast"
+    val initMode = when {
+        existingAi != null -> {
+            val v = existingAi.optDouble("voice", 1.0)
+            val b = existingAi.optDouble("background", 0.0)
+            if (v >= b) "keepVocals" else "keepInstrumental"
+        }
+        existingFastRemove != null -> "keepInstrumental"
+        else -> "keepVocals"
+    }
+    val initStrength = when {
+        existingAi != null -> {
+            val v = existingAi.optDouble("voice", 1.0)
+            val b = existingAi.optDouble("background", 0.0)
+            ((1.0 - minOf(v, b)).coerceIn(0.0, 1.0) * 100.0).roundToInt().toFloat()
+        }
+        existingFastRemove != null -> (existingFastRemove.params["strength"] ?: 80.0).toFloat().coerceIn(0f, 100f)
+        existingFastKeep != null -> (existingFastKeep.params["strength"] ?: 80.0).toFloat().coerceIn(0f, 100f)
+        else -> 80f
+    }
+
+    var engineMode by remember(clip.id, initEngine) { mutableStateOf(initEngine) }
+    var isolationMode by remember(clip.id, initMode) { mutableStateOf(initMode) }
+    var strength by remember(clip.id, initStrength) { mutableFloatStateOf(initStrength) }
+
+    val modelSizeMb = ((voiceStatus.sizeBytes / 1_000_000L).coerceAtLeast(1L)).toInt()
+    val isBusy = isolating != null
+
+    ToolPanel(stringResource(R.string.vocalIso_title), onClose = onClose, onConfirm = onClose) {
+        // Row 1: Engine selection — Cepat (EQ) | AI (Offline)
+        PanelLabel(stringResource(R.string.vocalIso_engineLabel))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            ChoiceChip(
+                stringResource(R.string.vocalIso_engineFast),
+                selected = engineMode == "fast",
+                onClick = {
+                    engineMode = "fast"
+                    if (isolationMode == "splitBoth") isolationMode = "keepVocals"
+                },
+            )
+            ChoiceChip(
+                stringResource(R.string.vocalIso_engineAi),
+                selected = engineMode == "ai",
+                onClick = { engineMode = "ai" },
+            )
+        }
+
+        // Row 2: Output mode — Simpan Vokal | Instrumental | Pisah 2 Track (AI only)
+        PanelLabel(stringResource(R.string.vocalIso_outputLabel))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            ChoiceChip(
+                stringResource(R.string.vocalIso_keepVocals),
+                selected = isolationMode == "keepVocals",
+                onClick = { isolationMode = "keepVocals" },
+            )
+            ChoiceChip(
+                stringResource(R.string.vocalIso_keepInstrumental),
+                selected = isolationMode == "keepInstrumental",
+                onClick = { isolationMode = "keepInstrumental" },
+            )
+            if (engineMode == "ai") {
+                ChoiceChip(
+                    stringResource(R.string.vocalIso_splitBoth),
+                    selected = isolationMode == "splitBoth",
+                    onClick = { isolationMode = "splitBoth" },
+                )
+            }
+        }
+
+        Text(
+            stringResource(
+                when {
+                    engineMode == "fast" -> R.string.vocalIso_fastHint
+                    isolationMode == "splitBoth" -> R.string.vocalIso_splitHint
+                    else -> R.string.vocalIso_aiHint
+                },
+            ),
+            style = ConcatType.caption,
+            color = ConcatColors.fgMuted,
+        )
+
+        // On-demand download notice when AI is selected and the 2-stems model isn't installed yet
+        if (engineMode == "ai" && !voiceStatus.installed && !isBusy) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Radii.md))
+                    .background(ConcatColors.surface)
+                    .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(
+                    stringResource(R.string.vocalIso_modelMissing, modelSizeMb),
+                    style = ConcatType.caption,
+                    color = ConcatColors.fg,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    AccentButton(
+                        text = stringResource(R.string.vocalIso_downloadModel, modelSizeMb),
+                        onClick = onDownloadModel,
+                        height = 34.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GhostButton(
+                        text = stringResource(R.string.vocalIso_switchToFast),
+                        onClick = {
+                            engineMode = "fast"
+                            if (isolationMode == "splitBoth") isolationMode = "keepVocals"
+                        },
+                        height = 34.dp,
+                    )
+                }
+            }
+        }
+
+        // Background progress card (download or ONNX separation)
+        if (isolating != null) {
+            val (fetching, fraction) = isolating
+            val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Radii.md))
+                    .background(ConcatColors.surface)
+                    .border(1.dp, ConcatColors.accent.copy(alpha = 0.5f), RoundedCornerShape(Radii.md))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        if (cancelling) {
+                            stringResource(R.string.common_cancel) + "…"
+                        } else {
+                            stringResource(
+                                if (fetching) R.string.vocalIso_downloading else R.string.vocalIso_separating,
+                                pct,
+                            )
+                        },
+                        style = ConcatType.caption,
+                        color = ConcatColors.fg,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        stringResource(R.string.common_cancel),
+                        style = ConcatType.caption,
+                        color = if (cancelling) ConcatColors.fgMuted else ConcatColors.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(Radii.sm))
+                            .clickable(enabled = !cancelling, onClick = onCancel)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                if (fraction <= 0.005f && !cancelling) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = ConcatColors.accent,
+                        trackColor = ConcatColors.raised,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { fraction.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = ConcatColors.accent,
+                        trackColor = ConcatColors.raised,
+                    )
+                }
+            }
+        }
+
+        // Intensity / Strength slider (0%–100%)
+        if (isolationMode != "splitBoth") {
+            ValueSlider(
+                label = stringResource(R.string.clipInspector_strength),
+                value = strength,
+                range = 0f..100f,
+                describe = { "${it.roundToInt()}%" },
+                onChange = { strength = it },
+                onDone = {},
+            )
+        }
+
+        // Apply & Reset action buttons
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            AccentButton(
+                text = stringResource(R.string.common_apply),
+                onClick = { onApply(engineMode, isolationMode, strength.roundToInt()) },
+                enabled = !isBusy,
+                height = 36.dp,
+                modifier = Modifier.weight(1f),
+            )
+            GhostButton(
+                text = stringResource(R.string.common_reset),
+                onClick = {
+                    strength = 80f
+                    onReset()
+                },
+                enabled = !isBusy && clip.hasVocalIsolation,
+                height = 36.dp,
             )
         }
     }
@@ -418,6 +677,11 @@ fun TextPanel(
     onSave: (style: JSONObject) -> Unit,
     onApplyToAll: (style: JSONObject) -> Unit,
     onPerspective: (pitch: Double, yaw: Double, roll: Double, depth: Double, zoom: Double) -> Unit = { _, _, _, _, _ -> },
+    perspectiveEditing: Boolean = false,
+    onTogglePerspectiveOverlay: (Boolean) -> Unit = {},
+    onCornerPin: (CornerPinState) -> Unit = {},
+    onApplyCornerPinAll: (CornerPinState) -> Unit = {},
+    onOpenTranslate: (() -> Unit)? = null,
     onClose: () -> Unit,
     caption: Boolean = false,
 ) {
@@ -556,6 +820,13 @@ fun TextPanel(
             ChoiceChip("${stringResource(R.string.lib_fonts)} (${allFonts.size})", selected = tab == 2, onClick = { tab = 2 })
             ChoiceChip(stringResource(R.string.textPanel_style), selected = tab == 3, onClick = { tab = 3 })
             ChoiceChip(stringResource(R.string.textPanel_perspective), selected = tab == 4, onClick = { tab = 4 })
+            if (onOpenTranslate != null && existing != null) {
+                GhostButton(
+                    stringResource(R.string.translate_title),
+                    onClick = onOpenTranslate,
+                    height = 32.dp,
+                )
+            }
             GhostButton(
                 stringResource(R.string.textPanel_applyToAll),
                 onClick = { onApplyToAll(buildStyle()) },
@@ -886,6 +1157,8 @@ fun TextPanel(
                 }
             }
             4 -> {
+                val pinState = remember(existing?.id, existing?.videoEffects) { CornerPinState.fromClip(existing) }
+                var pinEnabled by remember(existing?.id, pinState.enabled) { mutableStateOf(pinState.enabled) }
                 val pfx = existing?.videoEffects?.firstOrNull { it.id == "concat.perspective-3d" && it.enabled }
                 var pitch by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("pitch") ?: 0.0).toFloat()) }
                 var yaw by remember(existing?.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("yaw") ?: 0.0).toFloat()) }
@@ -896,30 +1169,81 @@ fun TextPanel(
                     if (existing == null) emitLive()
                     onPerspective(pitch.toDouble(), yaw.toDouble(), roll.toDouble(), depth.toDouble(), zoom.toDouble())
                 }
-                val presets = listOf(
-                    Triple(R.string.textPanel_perspFlat, 0f to 0f, Triple(0f, 55f, 100f)),
-                    Triple(R.string.textPanel_perspCinemaUp, 32f to 0f, Triple(0f, 70f, 105f)),
-                    Triple(R.string.textPanel_perspCinemaDown, -30f to 0f, Triple(0f, 70f, 105f)),
-                    Triple(R.string.textPanel_perspTiltLeft, 0f to 34f, Triple(0f, 65f, 100f)),
-                    Triple(R.string.textPanel_perspTiltRight, 0f to -34f, Triple(0f, 65f, 100f)),
-                    Triple(R.string.textPanel_perspCrawl, 48f to 0f, Triple(0f, 88f, 110f)),
-                    Triple(R.string.textPanel_perspIsoLeft, 22f to 28f, Triple(-8f, 65f, 102f)),
-                    Triple(R.string.textPanel_perspIsoRight, 22f to -28f, Triple(8f, 65f, 102f)),
+                PanelLabel(stringResource(R.string.textPanel_cornerPinHint))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChoiceChip(
+                        stringResource(R.string.textPanel_cornerPinEnable),
+                        selected = pinEnabled || perspectiveEditing,
+                        onClick = {
+                            if (existing == null) emitLive()
+                            val nextOn = !pinEnabled
+                            pinEnabled = nextOn
+                            if (nextOn) {
+                                val nextPin = if (pinState.isIdentity) {
+                                    CornerPinState(enabled = true, tlX = 0.08f, tlY = 0.05f, trX = 0.92f, trY = 0.05f, brX = 1.0f, brY = 1.0f, blX = 0.0f, blY = 1.0f)
+                                } else {
+                                    pinState.copy(enabled = true)
+                                }
+                                onCornerPin(nextPin)
+                                onTogglePerspectiveOverlay(true)
+                            } else {
+                                onTogglePerspectiveOverlay(false)
+                                onCornerPin(CornerPinState.IDENTITY)
+                            }
+                        },
+                    )
+                    ChoiceChip(
+                        stringResource(if (perspectiveEditing) R.string.phoneCommon_done else R.string.textPanel_cornerPinDrag),
+                        selected = perspectiveEditing,
+                        onClick = {
+                            if (existing == null) emitLive()
+                            onTogglePerspectiveOverlay(!perspectiveEditing)
+                        },
+                    )
+                    GhostButton(
+                        stringResource(R.string.phoneCommon_reset),
+                        onClick = {
+                            pinEnabled = false
+                            onTogglePerspectiveOverlay(false)
+                            onCornerPin(CornerPinState.IDENTITY)
+                            pitch = 0f; yaw = 0f; roll = 0f; depth = 55f; zoom = 100f
+                            pushPerspective()
+                        },
+                        height = 32.dp,
+                    )
+                    GhostButton(
+                        stringResource(R.string.textPanel_perspectiveApplyAll),
+                        onClick = { onApplyCornerPinAll(pinState.copy(enabled = pinEnabled || !pinState.isIdentity)) },
+                        height = 32.dp,
+                    )
+                }
+                val cornerPresets = listOf(
+                    R.string.textPanel_perspFlat to CornerPinState.IDENTITY,
+                    R.string.textPanel_perspCinemaUp to CornerPinState(true, 0.14f, 0.05f, 0.86f, 0.05f, 1.0f, 1.0f, 0.0f, 1.0f),
+                    R.string.textPanel_perspCinemaDown to CornerPinState(true, 0.0f, 0.0f, 1.0f, 0.0f, 0.86f, 0.95f, 0.14f, 0.95f),
+                    R.string.textPanel_perspTiltLeft to CornerPinState(true, 0.02f, -0.06f, 0.95f, 0.14f, 0.95f, 0.86f, 0.02f, 1.06f),
+                    R.string.textPanel_perspTiltRight to CornerPinState(true, 0.05f, 0.14f, 0.98f, -0.06f, 0.98f, 1.06f, 0.05f, 0.86f),
+                    R.string.textPanel_perspCrawl to CornerPinState(true, 0.24f, 0.12f, 0.76f, 0.12f, 1.12f, 1.02f, -0.12f, 1.02f),
+                    R.string.textPanel_perspIsoLeft to CornerPinState(true, 0.08f, -0.08f, 0.96f, 0.12f, 0.88f, 1.05f, 0.0f, 0.85f),
+                    R.string.textPanel_perspIsoRight to CornerPinState(true, 0.04f, 0.12f, 0.92f, -0.08f, 1.0f, 0.85f, 0.12f, 1.05f),
                 )
                 PanelLabel(stringResource(R.string.textPanel_perspectivePresets))
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 ) {
-                    for ((labelRes, xy, rdz) in presets) {
-                        val isMatch = abs(pitch - xy.first) < 1f && abs(yaw - xy.second) < 1f && abs(roll - rdz.first) < 1f
+                    for ((labelRes, presetPin) in cornerPresets) {
+                        val isMatch = !presetPin.enabled && pinState.isIdentity ||
+                            (presetPin.enabled && abs(pinState.tlX - presetPin.tlX) < 0.03f && abs(pinState.trY - presetPin.trY) < 0.03f)
                         ChoiceChip(stringResource(labelRes), selected = isMatch, onClick = {
-                            pitch = xy.first
-                            yaw = xy.second
-                            roll = rdz.first
-                            depth = rdz.second
-                            zoom = rdz.third
-                            pushPerspective()
+                            if (existing == null) emitLive()
+                            pinEnabled = presetPin.enabled
+                            onCornerPin(presetPin)
+                            if (presetPin.enabled) onTogglePerspectiveOverlay(true)
                         })
                     }
                 }
@@ -1285,7 +1609,12 @@ enum class AspectChoice(val label: String, val width: Int, val height: Int) {
 }
 
 @Composable
-fun AspectPanel(view: ProjectView, onPick: (AspectChoice) -> Unit, onClose: () -> Unit) {
+fun AspectPanel(
+    view: ProjectView,
+    onPick: (AspectChoice) -> Unit,
+    onFrameMask: (ProjectFrameMask) -> Unit,
+    onClose: () -> Unit,
+) {
     ToolPanel(stringResource(R.string.phonePanels_aspectRatio), onClose = onClose, onConfirm = onClose) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
             for (choice in AspectChoice.entries) {
@@ -1308,6 +1637,8 @@ fun AspectPanel(view: ProjectView, onPick: (AspectChoice) -> Unit, onClose: () -
                 }
             }
         }
+        Spacer(Modifier.height(Spacing.xs))
+        ProjectFrameMaskControls(view.frameMask, onFrameMask)
     }
 }
 
@@ -1335,29 +1666,77 @@ fun BackgroundPanel(onPick: (JSONObject) -> Unit, onClose: () -> Unit) {
 }
 
 /**
- * CapCut-style Keyframe panel: add/remove keyframe at playhead, jump between
- * keyframes (< / >), choose easing curves (Linear, Ease In, Ease Out, Smooth),
- * and clear all keyframes on the clip.
+ * Pro CapCut / After Effects Keyframe studio for video, text, overlays, and audio:
+ * per-property channels (All, Position, Scale, Rotation, Opacity, Volume), clickable
+ * keyframe diamond strip, live playhead sliders that auto-keyframe, and 8 cubic-bezier
+ * easing graph cards with drawn curve previews.
  */
 @Composable
 fun KeyframePanel(
     clip: Clip,
     position: Double,
     fps: Double,
-    onToggle: (List<Double>) -> Unit,
+    onToggleChannel: (String, List<Double>) -> Unit,
+    onSetValue: (String, Double, List<Double>) -> Unit,
+    onJumpTo: (Double) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    onEase: (List<Double>) -> Unit,
-    onClearAll: () -> Unit,
+    onEaseChannel: (String, List<Double>) -> Unit,
+    onClearChannel: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val dur = clip.duration.coerceAtLeast(1e-6)
     val at = ((position - clip.start) / dur).coerceIn(0.0, 1.0)
     val tol = 0.5 / (fps.coerceAtLeast(1.0) * dur)
-    val keyedNow = clip.keyedAt(at, tol)
-    val times = clip.allKeyTimes()
-    val hasPrev = times.any { it < at - tol }
-    val hasNext = times.any { it > at + tol }
+
+    val channels = remember(clip.id, clip.kind) {
+        buildList {
+            add("all" to R.string.phoneKeyframe_chAll)
+            if (clip.placeable) {
+                add("position" to R.string.phoneKeyframe_chPosition)
+                add("scale" to R.string.phoneKeyframe_chScale)
+                add("rotation" to R.string.phoneKeyframe_chRotation)
+                add("opacity" to R.string.common_opacity)
+            } else if (clip.kind == ClipKind.Layer) {
+                add("opacity" to R.string.common_opacity)
+            }
+            if (clip.kind.hasSound) {
+                add("volume" to R.string.phoneCommon_volume)
+            }
+        }
+    }
+    var channel by remember(clip.id) { mutableStateOf("all") }
+    if (channels.none { it.first == channel }) channel = "all"
+
+    fun propsOf(ch: String): List<String> = when (ch) {
+        "position" -> listOf("offsetX", "offsetY")
+        "scale" -> listOf("scale")
+        "rotation" -> listOf("rotation")
+        "opacity" -> listOf("opacity")
+        "volume" -> listOf("volume")
+        else -> clip.keys.keys.toList()
+    }
+
+    val channelTimes = remember(clip.keys, channel) {
+        if (channel == "all") {
+            clip.allKeyTimes()
+        } else {
+            propsOf(channel)
+                .flatMap { clip.keys[it].orEmpty() }
+                .sorted()
+                .fold(mutableListOf<Double>()) { acc, t ->
+                    if (acc.isEmpty() || abs(acc.last() - t) > 1e-4) acc += t
+                    acc
+                }
+        }
+    }
+    val keyedNow = if (channel == "all") {
+        clip.keyedAt(at, tol)
+    } else {
+        propsOf(channel).any { p -> clip.keys[p]?.any { abs(it - at) <= tol } == true }
+    }
+    val hasPrev = channelTimes.any { it < at - tol }
+    val hasNext = channelTimes.any { it > at + tol }
     val activeEase = clip.easeAt(at, tol)
 
     val presets = listOf(
@@ -1365,17 +1744,45 @@ fun KeyframePanel(
         R.string.phoneKeyframe_easeIn to EditorViewModel.EASE_IN,
         R.string.phoneKeyframe_easeOut to EditorViewModel.EASE_OUT,
         R.string.phoneKeyframe_smooth to EditorViewModel.EASE_SMOOTH,
+        R.string.phoneKeyframe_fastSnap to EditorViewModel.EASE_FAST_SNAP,
+        R.string.phoneKeyframe_sharpIn to EditorViewModel.EASE_SHARP_IN,
+        R.string.phoneKeyframe_bounce to EditorViewModel.EASE_BOUNCE,
+        R.string.phoneKeyframe_elastic to EditorViewModel.EASE_ELASTIC,
     )
     var chosenEase by remember(clip.id, activeEase) { mutableStateOf(activeEase) }
 
     fun sameEase(a: List<Double>, b: List<Double>): Boolean =
         a.size == 4 && b.size == 4 && (0 until 4).all { abs(a[it] - b[it]) < 0.02 }
 
+    // Live interpolated values at current playhead for numeric sliders.
+    val liveScale = clip.valueAt("scale", at, clip.scale).toFloat().coerceIn(0.1f, 3.0f)
+    val livePosX = clip.valueAt("offsetX", at, clip.offsetX).toFloat().coerceIn(-1.0f, 1.0f)
+    val livePosY = clip.valueAt("offsetY", at, clip.offsetY).toFloat().coerceIn(-1.0f, 1.0f)
+    val liveRot = clip.valueAt("rotation", at, clip.rotation).toFloat().coerceIn(-180f, 180f)
+    val liveOpacity = clip.valueAt("opacity", at, clip.opacity).toFloat().coerceIn(0f, 1f)
+    val liveVolume = clip.valueAt("volume", at, clip.volume).toFloat().coerceIn(0f, 2f)
+
+    var sScale by remember(clip.id, position, liveScale) { mutableFloatStateOf(liveScale) }
+    var sPosX by remember(clip.id, position, livePosX) { mutableFloatStateOf(livePosX) }
+    var sPosY by remember(clip.id, position, livePosY) { mutableFloatStateOf(livePosY) }
+    var sRot by remember(clip.id, position, liveRot) { mutableFloatStateOf(liveRot) }
+    var sOpacity by remember(clip.id, position, liveOpacity) { mutableFloatStateOf(liveOpacity) }
+    var sVolume by remember(clip.id, position, liveVolume) { mutableFloatStateOf(liveVolume) }
+
     ToolPanel(stringResource(R.string.phoneEditor_keyframe), onClose = onClose, onConfirm = onClose) {
-        PanelLabel(
-            if (times.isEmpty()) stringResource(R.string.phoneKeyframe_hint)
-            else stringResource(R.string.phoneKeyframe_count, times.size),
-        )
+        // Channel selector bar
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            for ((chId, chLabel) in channels) {
+                val hasKeys = if (chId == "all") clip.hasKeyframes else propsOf(chId).any { clip.keys[it]?.isNotEmpty() == true }
+                val label = stringResource(chLabel) + if (hasKeys && chId != "all") " •" else ""
+                ChoiceChip(label, selected = channel == chId, onClick = { channel = chId })
+            }
+        }
+
+        // Primary keyframe actions
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -1384,46 +1791,195 @@ fun KeyframePanel(
             ChoiceChip(
                 stringResource(if (keyedNow) R.string.phoneKeyframe_removeHere else R.string.phoneKeyframe_addHere),
                 selected = keyedNow,
-                onClick = { onToggle(chosenEase) },
+                onClick = { onToggleChannel(channel, chosenEase) },
             )
             GhostButton(
                 stringResource(R.string.phoneKeyframe_prev),
-                onClick = onPrev,
+                onClick = {
+                    val prev = channelTimes.lastOrNull { it < at - tol }
+                    if (prev != null) onJumpTo(prev) else onPrev()
+                },
                 enabled = hasPrev,
                 icon = ConcatIcons.ChevronLeft,
                 height = 32.dp,
             )
             GhostButton(
                 stringResource(R.string.phoneKeyframe_next),
-                onClick = onNext,
+                onClick = {
+                    val next = channelTimes.firstOrNull { it > at + tol }
+                    if (next != null) onJumpTo(next) else onNext()
+                },
                 enabled = hasNext,
                 icon = ConcatIcons.ChevronRight,
                 height = 32.dp,
             )
-            if (times.isNotEmpty()) {
+            if (channelTimes.isNotEmpty()) {
                 GhostButton(
                     stringResource(R.string.phoneKeyframe_clearAll),
-                    onClick = onClearAll,
+                    onClick = { onClearChannel(channel) },
                     icon = ConcatIcons.Trash,
                     height = 32.dp,
                 )
             }
         }
+
+        // Clickable keyframe timeline strip
+        if (channelTimes.isEmpty()) {
+            PanelLabel(stringResource(R.string.phoneKeyframe_hint))
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.phoneKeyframe_count, channelTimes.size),
+                    style = ConcatType.caption,
+                    color = ConcatColors.fgDim,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                for (kt in channelTimes) {
+                    val active = abs(kt - at) <= tol
+                    val sec = kt * clip.duration
+                    ChoiceChip(
+                        "◆ %.2fs".format(sec),
+                        selected = active,
+                        onClick = { onJumpTo(kt) },
+                    )
+                }
+            }
+        }
+
+        // Live playhead numeric value sliders (dragging auto-writes a keyframe at playhead)
+        if (clip.placeable && (channel == "position")) {
+            ValueSlider(
+                label = stringResource(R.string.phoneKeyframe_posX),
+                value = sPosX,
+                range = -1f..1f,
+                describe = { "${(it * 100f).roundToInt()}%" },
+                onChange = { sPosX = it },
+                onDone = { onSetValue("offsetX", sPosX.toDouble(), chosenEase) },
+            )
+            ValueSlider(
+                label = stringResource(R.string.phoneKeyframe_posY),
+                value = sPosY,
+                range = -1f..1f,
+                describe = { "${(it * 100f).roundToInt()}%" },
+                onChange = { sPosY = it },
+                onDone = { onSetValue("offsetY", sPosY.toDouble(), chosenEase) },
+            )
+        }
+        if (clip.placeable && (channel == "all" || channel == "scale")) {
+            ValueSlider(
+                label = stringResource(R.string.phoneKeyframe_chScale),
+                value = sScale,
+                range = 0.1f..3.0f,
+                describe = { "${(it * 100f).roundToInt()}%" },
+                onChange = { sScale = it },
+                onDone = { onSetValue("scale", sScale.toDouble(), chosenEase) },
+            )
+        }
+        if (clip.placeable && (channel == "all" || channel == "rotation")) {
+            ValueSlider(
+                label = stringResource(R.string.phoneKeyframe_chRotation),
+                value = sRot,
+                range = -180f..180f,
+                describe = { "${it.roundToInt()}°" },
+                onChange = { sRot = it },
+                onDone = { onSetValue("rotation", sRot.toDouble(), chosenEase) },
+            )
+        }
+        if ((clip.placeable || clip.kind == ClipKind.Layer) && (channel == "all" || channel == "opacity")) {
+            ValueSlider(
+                label = stringResource(R.string.common_opacity),
+                value = sOpacity,
+                range = 0f..1f,
+                describe = { "${(it * 100f).roundToInt()}%" },
+                onChange = { sOpacity = it },
+                onDone = { onSetValue("opacity", sOpacity.toDouble(), chosenEase) },
+            )
+        }
+        if (clip.kind.hasSound && (channel == "volume" || (channel == "all" && clip.kind == ClipKind.Audio))) {
+            ValueSlider(
+                label = stringResource(R.string.phoneCommon_volume),
+                value = sVolume,
+                range = 0f..2f,
+                describe = { "${(it * 100f).roundToInt()}%" },
+                onChange = { sVolume = it },
+                onDone = { onSetValue("volume", sVolume.toDouble(), chosenEase) },
+            )
+        }
+
+        // Pro easing curve graphs
         PanelLabel(stringResource(R.string.phoneKeyframe_curve))
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
             for ((labelRes, curve) in presets) {
-                ChoiceChip(
-                    stringResource(labelRes),
-                    selected = sameEase(chosenEase, curve),
-                    onClick = {
-                        chosenEase = curve
-                        if (keyedNow) onEase(curve)
-                    },
-                )
+                val chosen = sameEase(chosenEase, curve)
+                Column(
+                    Modifier
+                        .width(68.dp)
+                        .clip(RoundedCornerShape(Radii.md))
+                        .background(if (chosen) ConcatColors.accent.copy(alpha = 0.14f) else ConcatColors.surface)
+                        .border(
+                            width = if (chosen) 1.5.dp else 1.dp,
+                            color = if (chosen) ConcatColors.accent else ConcatColors.line,
+                            shape = RoundedCornerShape(Radii.md),
+                        )
+                        .clickable {
+                            chosenEase = curve
+                            onEaseChannel(channel, curve)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    BezierCurveMiniGraph(
+                        ease = curve,
+                        active = chosen,
+                        modifier = Modifier.fillMaxWidth().height(28.dp),
+                    )
+                    Text(
+                        stringResource(labelRes),
+                        style = ConcatType.caption.copy(fontSize = 10.sp),
+                        color = if (chosen) ConcatColors.accent else ConcatColors.fgMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
+    }
+}
+
+/** Miniature cubic-bezier graph preview for each pro easing curve card. */
+@Composable
+private fun BezierCurveMiniGraph(ease: List<Double>, active: Boolean, modifier: Modifier = Modifier) {
+    val x1 = ease.getOrElse(0) { 0.0 }.toFloat()
+    val y1 = ease.getOrElse(1) { 0.0 }.toFloat()
+    val x2 = ease.getOrElse(2) { 1.0 }.toFloat()
+    val y2 = ease.getOrElse(3) { 1.0 }.toFloat()
+    val strokeColor = if (active) ConcatColors.accent else ConcatColors.fgMuted
+    val guideColor = ConcatColors.line
+    Canvas(modifier) {
+        val pad = 4.dp.toPx()
+        val w = (size.width - pad * 2f).coerceAtLeast(1f)
+        val h = (size.height - pad * 2f).coerceAtLeast(1f)
+        // Diagonal reference & bounds
+        drawLine(guideColor, Offset(pad, pad + h), Offset(pad + w, pad), strokeWidth = 1f)
+        val path = Path()
+        val steps = 20
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val omt = 1f - t
+            val bx = 3f * omt * omt * t * x1 + 3f * omt * t * t * x2 + t * t * t
+            val by = (3f * omt * omt * t * y1 + 3f * omt * t * t * y2 + t * t * t).coerceIn(-0.35f, 1.35f)
+            val px = pad + bx * w
+            val py = pad + (1f - (by + 0.15f) / 1.3f).coerceIn(0f, 1f) * h
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        drawPath(path, strokeColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
     }
 }

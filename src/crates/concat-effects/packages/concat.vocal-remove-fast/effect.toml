@@ -1,0 +1,20 @@
+[effect]
+id = "concat.vocal-remove-fast"
+name = "Remove Vocals (Fast DSP)"
+kind = "audio"
+category = "Voice"
+order = 44
+intensity = "strength"
+description = "Real-time vocal removal: attenuates center vocals with Mid/Side processing and vocal formant EQ carving."
+
+[[param]]
+key = "strength"
+label = "Strength"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[ffmpeg]
+chain = "stereotools=mlev={fixed(1 - strength / 100 * 0.92, 2)}:slev={fixed(1 + strength / 100 * 0.25, 2)},equalizer=f=1600:t=q:w=1.1:g={fixed(0 - strength / 100 * 9, 2)},equalizer=f=3200:t=q:w=1.3:g={fixed(0 - strength / 100 * 7.5, 2)},alimiter=limit=0.95"

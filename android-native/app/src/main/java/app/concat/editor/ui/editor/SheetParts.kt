@@ -73,6 +73,7 @@ fun ModelPicker(
     downloads: Map<String, ModelDownload>,
     onSelect: (ModelInfo) -> Unit,
     onDownload: (ModelInfo) -> Unit,
+    onCancel: ((ModelInfo) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (models.isEmpty()) SectionLabel(stringResource(R.string.phoneSheetParts_noModels))
@@ -93,11 +94,29 @@ fun ModelPicker(
                     }
                     Spacer(Modifier.width(8.dp))
                     when {
-                        downloading != null -> Text(
-                            if (downloading.unpacking) stringResource(R.string.phoneSheetParts_unpacking) else "${(downloading.fraction * 100).toInt()}%",
-                            color = Palette.accent,
-                            fontSize = 12.sp,
-                        )
+                        downloading != null -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                if (downloading.unpacking) stringResource(R.string.phoneSheetParts_unpacking) else "${(downloading.fraction * 100).toInt()}%",
+                                color = Palette.accent,
+                                fontSize = 12.sp,
+                            )
+                            if (onCancel != null) {
+                                Text(
+                                    stringResource(R.string.common_cancel),
+                                    color = Palette.text,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Palette.raised)
+                                        .clickable { onCancel(model) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                         !model.downloaded -> OutlinedButton(onClick = { onDownload(model) }) { Text(stringResource(R.string.settings_download)) }
                         picked -> app.concat.editor.ui.components.ConcatIcon(app.concat.editor.ui.icons.ConcatIcons.Check, tint = Palette.accent, size = 20.dp)
                     }

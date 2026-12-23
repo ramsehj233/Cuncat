@@ -16,8 +16,8 @@ use serde_json::{Map, Value, json};
 
 use crate::message::{
     API_VERSION, ApiError, CaptionInfo, CaptionStyleInfo, CaptionsEdited, ClipBounds, Done,
-    ErrorCode, Event, JobStatus, ModelsInfo, PackageInfo, PeaksInfo, Picture, Request, ShapeCard,
-    Started, VersionInfo, Written,
+    ErrorCode, Event, JobStatus, ModelsInfo, PackageInfo, PeaksInfo, Picture, ProjectFrameMaskWire,
+    Request, ShapeCard, Started, VersionInfo, VoiceStatusInfo, Written,
 };
 
 /// Where the published document lives: the website (ConcatApp/website)
@@ -82,10 +82,14 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "clips.freeze"
         | "clips.replace"
         | "clips.useReversed"
-        | "color.setGrade" => of::<EditorView>(generator),
+        | "color.setGrade"
+        | "project.setFrameMask"
+        | "voice.splitTracks" => of::<EditorView>(generator),
         "project.close" | "project.save" | "export.cancel" | "captions.cancel"
-        | "models.delete" | "speech.cancel" | "reverse.cancel"
-        | "stabilize.cancel" | "cutout.cancel" | "color.presetDelete" => of::<Done>(generator),
+        | "models.delete" | "models.cancel" | "speech.cancel" | "reverse.cancel"
+        | "stabilize.cancel" | "cutout.cancel" | "color.presetDelete" | "voice.cancel" => {
+            of::<Done>(generator)
+        }
         "project.list" => of::<Vec<ProjectInfo>>(generator),
         "project.document" => json!({
             "type": "object",
@@ -119,6 +123,9 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "color.presetList" => of::<Vec<ColorPreset>>(generator),
         "project.exportBundle" => of::<BundleReport>(generator),
         "project.importBundle" => of::<ProjectInfo>(generator),
+        "project.getFrameMask" => of::<ProjectFrameMaskWire>(generator),
+        "voice.status" => of::<VoiceStatusInfo>(generator),
+        "voice.download" | "voice.analyse" => of::<Started>(generator),
         "preview.frame" => json!({
             "description": "The file written when the request names an `output`; the picture itself when it does not.",
             "oneOf": [of::<Written>(generator), of::<Picture>(generator)]

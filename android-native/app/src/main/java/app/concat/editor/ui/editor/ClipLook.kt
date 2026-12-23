@@ -21,11 +21,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.concat.editor.R
 import app.concat.editor.api.Clip
+import app.concat.editor.api.ProjectFrameMask
 import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.GhostButton
 import app.concat.editor.ui.components.PanelLabel
@@ -136,7 +139,15 @@ private fun shapeLabel(shape: String?): String = when (shape) {
  * Syncs live with direct drag/pinch/rotate handles on the preview.
  */
 @Composable
-fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
+fun MaskPanel(
+    clip: Clip,
+    frameMask: ProjectFrameMask,
+    onApply: (JSONObject) -> Unit,
+    onApplyAllClips: (JSONArray) -> Unit,
+    onFrameMask: (ProjectFrameMask) -> Unit,
+    onClose: () -> Unit,
+) {
+    var modeTab by remember { mutableIntStateOf(0) } // 0 = Clip mask, 1 = Global project rounded frame
     val first = clip.masks.firstOrNull()
     val maskKey = "${clip.id}|${first?.toString().orEmpty()}"
     val src = first?.optJSONObject("source")
@@ -151,7 +162,7 @@ fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
     var feather by remember(maskKey) { mutableFloatStateOf(first.number("feather", 0.0).toFloat()) }
     var invert by remember(maskKey) { mutableStateOf(first?.optBoolean("invert") ?: false) }
 
-    fun send(resetGeometry: Boolean = false) {
+    fun buildMasksArray(resetGeometry: Boolean = false): JSONArray {
         val rest = clip.masks.drop(1)
         val masks = JSONArray()
         val chosen = shape
@@ -175,15 +186,19 @@ fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
             masks.put(mask)
         }
         rest.forEach { masks.put(it) }
-        onApply(JSONObject().put("masks", masks))
+        return masks
+    }
+
+    fun send(resetGeometry: Boolean = false) {
+        onApply(JSONObject().put("masks", buildMasksArray(resetGeometry)))
     }
 
     ToolPanel(
-        stringResource(R.string.mask_title),
+        stringResource(if (modeTab == 1) R.string.frameMask_title else R.string.mask_title),
         onClose = onClose,
         onConfirm = onClose,
         actions = {
-            if (shape != null) {
+            if (modeTab == 0 && shape != null) {
                 ChoiceChip(stringResource(R.string.phoneCommon_reset), false, onClick = {
                     x = 0f; y = 0f; scale = 1f; width = 0.66f; height = 0.66f
                     rotation = 0f; roundness = 0f; feather = 0f; invert = false
@@ -192,17 +207,36 @@ fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
             }
         },
     ) {
-        Chips(MASK_SHAPES, shape, { shapeLabel(it) }) { picked ->
-            val wasDifferent = picked != shape
-            shape = picked
-            if (wasDifferent && picked != null) {
-                x = 0f; y = 0f; scale = 1f; width = 0.66f; height = 0.66f
-                rotation = 0f; roundness = 0f
+        // Quick toggle between Per-Clip Mask and Global Project Rounded Frame Mask
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChoiceChip(stringResource(R.string.mask_tabClip), selected = modeTab == 0, onClick = { modeTab = 0 })
+            ChoiceChip(stringResource(R.string.frameMask_title), selected = modeTab == 1 || frameMask.enabled, onClick = { modeTab = 1 })
+            if (modeTab == 0 && shape != null) {
+                GhostButton(
+                    stringResource(R.string.mask_applyAll),
+                    onClick = { onApplyAllClips(buildMasksArray()) },
+                    height = 32.dp,
+                )
             }
-            send(resetGeometry = wasDifferent)
         }
-        if (shape != null) {
-            PanelLabel(stringResource(R.string.phoneClipLook_maskDragHint))
+        if (modeTab == 1) {
+            ProjectFrameMaskControls(frameMask, onFrameMask)
+        } else {
+            Chips(MASK_SHAPES, shape, { shapeLabel(it) }) { picked ->
+                val wasDifferent = picked != shape
+                shape = picked
+                if (wasDifferent && picked != null) {
+                    x = 0f; y = 0f; scale = 1f; width = 0.66f; height = 0.66f
+                    rotation = 0f; roundness = 0f
+                }
+                send(resetGeometry = wasDifferent)
+            }
+            if (shape != null) {
+                PanelLabel(stringResource(R.string.phoneClipLook_maskDragHint))
 
             // Quick rotation buttons + full -180..+180 slider
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -286,6 +320,154 @@ fun MaskPanel(clip: Clip, onApply: (JSONObject) -> Unit, onClose: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 ChoiceChip(stringResource(R.string.phoneClipLook_keepInside), !invert, onClick = { invert = false; send() })
                 ChoiceChip(stringResource(R.string.phoneClipLook_keepOutside), invert, onClick = { invert = true; send() })
+            }
+        }
+        }
+    }
+}
+
+private val FRAME_MASK_BG_COLORS = listOf(
+    "#000000", "#ffffff", "#00000000", "#111318", "#1e1b2e", "#f5f0e6", "#0b192c", "#1a1a1a",
+)
+
+private val FRAME_MASK_BORDER_COLORS = listOf(
+    "#ffffff", "#cbf53f", "#ffd166", "#ff375f", "#0a84ff", "#000000",
+)
+
+/**
+ * Global Project Rounded Frame Mask controls:
+ * Single-pass WGSL SDF rounded box applied automatically across every clip, text, and overlay.
+ */
+@Composable
+fun ProjectFrameMaskControls(
+    mask: ProjectFrameMask,
+    onChange: (ProjectFrameMask) -> Unit,
+) {
+    var enabled by remember(mask) { mutableStateOf(mask.enabled) }
+    var radius by remember(mask) { mutableFloatStateOf(mask.cornerRadius.toFloat()) }
+    var inset by remember(mask) { mutableFloatStateOf(mask.inset.toFloat()) }
+    var feather by remember(mask) { mutableFloatStateOf(mask.feather.toFloat()) }
+    var borderWidth by remember(mask) { mutableFloatStateOf(mask.borderWidth.toFloat()) }
+    var borderColor by remember(mask) { mutableStateOf(mask.borderColor) }
+    var bgColor by remember(mask) { mutableStateOf(mask.bgColor) }
+
+    fun push() {
+        onChange(
+            ProjectFrameMask(
+                enabled = enabled,
+                cornerRadius = radius.toDouble(),
+                inset = inset.toDouble(),
+                feather = feather.toDouble(),
+                borderWidth = borderWidth.toDouble(),
+                borderColor = borderColor,
+                bgColor = bgColor,
+            ),
+        )
+    }
+
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.frameMask_title), style = ConcatType.heading, color = ConcatColors.fg)
+            Text(stringResource(R.string.frameMask_hint), style = ConcatType.caption, color = ConcatColors.fgMuted)
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = {
+                enabled = it
+                push()
+            },
+        )
+    }
+    if (enabled) {
+        ValueSlider(
+            label = stringResource(R.string.frameMask_cornerRadius),
+            value = radius,
+            range = 0f..1f,
+            describe = { "${(it * 100).roundToInt()}%" },
+            onChange = { radius = it },
+            onDone = { push() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.frameMask_inset),
+            value = inset,
+            range = 0f..0.35f,
+            describe = { "${(it * 100).roundToInt()}%" },
+            onChange = { inset = it },
+            onDone = { push() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.clipInspector_feather),
+            value = feather,
+            range = 0f..0.25f,
+            describe = { "${(it * 100).roundToInt()}%" },
+            onChange = { feather = it },
+            onDone = { push() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.frameMask_border),
+            value = borderWidth,
+            range = 0f..0.04f,
+            describe = { "${(it * 1000).roundToInt()}" },
+            onChange = { borderWidth = it },
+            onDone = { push() },
+        )
+        if (borderWidth > 0.0005f) {
+            PanelLabel(stringResource(R.string.frameMask_borderColor))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (hex in FRAME_MASK_BORDER_COLORS) {
+                    val picked = borderColor.equals(hex, ignoreCase = true)
+                    Box(
+                        Modifier.size(30.dp).clip(CircleShape)
+                            .border(if (picked) 2.dp else 1.dp, if (picked) ConcatColors.accent else ConcatColors.lineStrong, CircleShape)
+                            .padding(if (picked) 3.dp else 0.dp)
+                            .clip(CircleShape)
+                            .background(colourOf(hex))
+                            .clickable {
+                                borderColor = hex
+                                push()
+                            },
+                    )
+                }
+            }
+        }
+        PanelLabel(stringResource(R.string.frameMask_bgColor))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (hex in FRAME_MASK_BG_COLORS) {
+                val isTransparent = hex == "#00000000"
+                val picked = bgColor.equals(hex, ignoreCase = true)
+                if (isTransparent) {
+                    ChoiceChip(
+                        stringResource(R.string.frameMask_transparent),
+                        selected = picked,
+                        onClick = {
+                            bgColor = hex
+                            push()
+                        },
+                    )
+                } else {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape)
+                            .border(if (picked) 2.dp else 1.dp, if (picked) ConcatColors.accent else ConcatColors.lineStrong, CircleShape)
+                            .padding(if (picked) 3.dp else 0.dp)
+                            .clip(CircleShape)
+                            .background(colourOf(hex))
+                            .clickable {
+                                bgColor = hex
+                                push()
+                            },
+                    )
+                }
             }
         }
     }

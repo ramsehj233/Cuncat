@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.project-frame-mask"
+name = "Project Rounded Frame"
+kind = "effect"
+category = "Stylize"
+shelves = []
+order = 999
+description = "Global project-level rounded rectangle frame mask applied in a single branchless SDF pass at the end of compositing."
+
+[[param]]
+key = "corner_radius"
+label = "Corner Radius"
+min = 0.0
+max = 1.0
+default = 0.14
+step = 0.01
+
+[[param]]
+key = "inset"
+label = "Margin"
+min = 0.0
+max = 0.45
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "feather"
+label = "Feather"
+min = 0.0
+max = 0.25
+default = 0.0
+step = 0.005
+
+[[param]]
+key = "border_width"
+label = "Border Width"
+min = 0.0
+max = 0.05
+default = 0.0
+step = 0.001
+
+[[param]]
+key = "border_r"
+label = "Border R"
+min = 0.0
+max = 1.0
+default = 1.0
+step = 0.01
+
+[[param]]
+key = "border_g"
+label = "Border G"
+min = 0.0
+max = 1.0
+default = 1.0
+step = 0.01
+
+[[param]]
+key = "border_b"
+label = "Border B"
+min = 0.0
+max = 1.0
+default = 1.0
+step = 0.01
+
+[[param]]
+key = "border_a"
+label = "Border A"
+min = 0.0
+max = 1.0
+default = 0.85
+step = 0.01
+
+[[param]]
+key = "bg_r"
+label = "Background R"
+min = 0.0
+max = 1.0
+default = 0.0
+step = 0.01
+
+[[param]]
+key = "bg_g"
+label = "Background G"
+min = 0.0
+max = 1.0
+default = 0.0
+step = 0.01
+
+[[param]]
+key = "bg_b"
+label = "Background B"
+min = 0.0
+max = 1.0
+default = 0.0
+step = 0.01
+
+[[param]]
+key = "bg_a"
+label = "Background A"
+min = 0.0
+max = 1.0
+default = 1.0
+step = 0.01
+
+[wgsl]
+entry = "effect.wgsl"

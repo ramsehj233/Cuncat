@@ -146,8 +146,16 @@ data class Clip(
     val stabilize: JSONObject? = null,
     /** AI background removal settings (`mode`, `subject`, `feather`, `strokes`), or none. */
     val cutout: JSONObject? = null,
+    /** AI voice / vocal isolation mix (`kind`, `voice`, `background`), or none. */
+    val voice: JSONObject? = null,
 ) {
     val end get() = start + duration
+
+    /** Whether either Fast DSP or AI vocal isolation is currently active on this clip. */
+    val hasVocalIsolation: Boolean
+        get() = voice != null || filters.any {
+            it.enabled && (it.id == "concat.vocal-isolate-fast" || it.id == "concat.vocal-remove-fast")
+        }
 
     /** Whether the preview can move it about: a title, a picture, a layer over the main track. */
     val placeable get() = kind == ClipKind.Text || kind == ClipKind.Shape || kind == ClipKind.Image || kind == ClipKind.Video || kind == ClipKind.Other
@@ -223,6 +231,42 @@ private fun evalBezierEase(t: Double, ease: List<Double>): Double {
     return sample(u, y1, y2)
 }
 
+/** Global project-level rounded frame mask applied once at the end of GPU compositing. */
+data class ProjectFrameMask(
+    val enabled: Boolean = false,
+    val cornerRadius: Double = 0.14,
+    val inset: Double = 0.0,
+    val feather: Double = 0.0,
+    val borderWidth: Double = 0.0,
+    val borderColor: String = "#ffffff",
+    val bgColor: String = "#000000",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("cornerRadius", cornerRadius.coerceIn(0.0, 1.0))
+        .put("inset", inset.coerceIn(0.0, 0.45))
+        .put("feather", feather.coerceIn(0.0, 0.25))
+        .put("borderWidth", borderWidth.coerceIn(0.0, 0.05))
+        .put("borderColor", borderColor)
+        .put("bgColor", bgColor)
+
+    companion object {
+        fun from(json: JSONObject?): ProjectFrameMask {
+            if (json == null) return ProjectFrameMask()
+            fun num(k: String, d: Double) = json.optDouble(k, d).takeIf { !it.isNaN() } ?: d
+            return ProjectFrameMask(
+                enabled = json.optBoolean("enabled", false),
+                cornerRadius = num("cornerRadius", 0.14).coerceIn(0.0, 1.0),
+                inset = num("inset", 0.0).coerceIn(0.0, 0.45),
+                feather = num("feather", 0.0).coerceIn(0.0, 0.25),
+                borderWidth = num("borderWidth", 0.0).coerceIn(0.0, 0.05),
+                borderColor = json.optString("borderColor", "#ffffff").ifBlank { "#ffffff" },
+                bgColor = json.optString("bgColor", "#000000").ifBlank { "#000000" },
+            )
+        }
+    }
+}
+
 /** `EditorView`: what every project and edit method replies with. */
 data class ProjectView(
     val name: String,
@@ -241,6 +285,8 @@ data class ProjectView(
     val timelineId: String = "",
     /** The cover as the document holds it (`{"kind":"frame","time":s}` or `{"kind":"picture","path":..}`), or none. */
     val cover: JSONObject? = null,
+    /** Global rounded frame mask applied to the active sequence canvas. */
+    val frameMask: ProjectFrameMask = ProjectFrameMask(),
 ) {
     val fps: Double get() = rateNum.toDouble() / rateDen.coerceAtLeast(1)
     val duration: Double get() = clips.maxOfOrNull { it.end } ?: 0.0
@@ -334,10 +380,12 @@ data class ProjectView(
                         motion = it.optJSONObject("motion"),
                         stabilize = it.optJSONObject("stabilize"),
                         cutout = it.optJSONObject("cutout"),
+                        voice = it.optJSONObject("voice"),
                     )
                 }.sortedBy { it.start },
                 createdId = json.optString("createdId").ifEmpty { null },
                 timelineId = timeline.optString("id"),
+                frameMask = ProjectFrameMask.from(timeline.optJSONObject("frameMask")),
             )
         }
 
@@ -424,6 +472,21 @@ data class ModelInfo(
 }
 
 data class VoiceItem(val id: Int, val name: String, val family: String)
+
+/** Availability of the on-demand 2-stems AI vocal isolation ONNX model (`voice.status`). */
+data class VoiceStatusInfo(
+    val installed: Boolean = false,
+    val sizeBytes: Long = 40_000_000L,
+    val busy: Boolean = false,
+) {
+    companion object {
+        fun from(json: JSONObject) = VoiceStatusInfo(
+            installed = json.optBoolean("installed", false),
+            sizeBytes = json.optLong("sizeBytes", 40_000_000L),
+            busy = json.optBoolean("busy", false),
+        )
+    }
+}
 
 /** `models.list`: what hears (captions), what reads aloud, and the voices. */
 data class ModelsInfo(val transcribers: List<ModelInfo>, val speech: List<ModelInfo>, val voices: List<VoiceItem>) {

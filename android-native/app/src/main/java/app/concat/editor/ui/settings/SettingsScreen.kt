@@ -118,11 +118,23 @@ fun SettingsScreen(onBack: () -> Unit, model: SettingsViewModel = viewModel()) {
             item { AutoSaveCard() }
             item { Heading(stringResource(R.string.phoneSettings_captionsModels)) }
             items(models.info.transcribers, key = { "t-${it.id}" }) { info ->
-                ModelRow(info, models.downloads[info.id]?.fraction, onDownload = { model.models.download(info) }, onDelete = { deleting = info })
+                ModelRow(
+                    info = info,
+                    progress = models.downloads[info.id]?.fraction,
+                    onDownload = { model.models.download(info) },
+                    onCancel = { model.models.cancel(info) },
+                    onDelete = { deleting = info },
+                )
             }
             item { Heading(stringResource(R.string.phoneSettings_readAloudModels)) }
             items(models.info.speech, key = { "s-${it.id}" }) { info ->
-                ModelRow(info, models.downloads[info.id]?.fraction, onDownload = { model.models.download(info) }, onDelete = { deleting = info })
+                ModelRow(
+                    info = info,
+                    progress = models.downloads[info.id]?.fraction,
+                    onDownload = { model.models.download(info) },
+                    onCancel = { model.models.cancel(info) },
+                    onDelete = { deleting = info },
+                )
             }
             if (!models.loaded) item { Text(stringResource(R.string.phoneCommon_loading), color = Palette.muted, fontSize = 12.sp) }
             item { Heading(stringResource(R.string.settings_about)) }
@@ -195,13 +207,38 @@ private fun LanguageRow() {
     var choosing by remember { mutableStateOf(false) }
     val picked = AppLanguage.picked(context)
     val shown = picked?.let { tag -> tags.indexOfFirst { it.equals(tag, ignoreCase = true) }.takeIf { it >= 0 }?.let { names[it] } } ?: phone
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surface)
-            .clickable { choosing = true }.padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surface).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(shown, color = Palette.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Icon(ConcatIcons.ChevronRight, contentDescription = null, tint = Palette.muted)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = picked == null,
+                onClick = { AppLanguage.pick(activity, null) },
+                label = { Text(phone) },
+            )
+            FilterChip(
+                selected = picked.equals("id", ignoreCase = true),
+                onClick = { AppLanguage.pick(activity, "id") },
+                label = { Text("Bahasa Indonesia") },
+            )
+            FilterChip(
+                selected = picked.equals("en", ignoreCase = true),
+                onClick = { AppLanguage.pick(activity, "en") },
+                label = { Text("English") },
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                .clickable { choosing = true }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(shown, color = Palette.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Icon(ConcatIcons.ChevronRight, contentDescription = null, tint = Palette.muted)
+        }
     }
     if (choosing) {
         AlertDialog(
@@ -287,7 +324,7 @@ private fun About(label: String, value: String) {
 }
 
 @Composable
-private fun ModelRow(info: ModelInfo, progress: Float?, onDownload: () -> Unit, onDelete: () -> Unit) {
+private fun ModelRow(info: ModelInfo, progress: Float?, onDownload: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surface).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -295,7 +332,13 @@ private fun ModelRow(info: ModelInfo, progress: Float?, onDownload: () -> Unit, 
                 ModelFacts(info)
             }
             when {
-                progress != null -> Text("${(progress * 100).toInt()}%", color = Palette.accent, fontSize = 12.sp)
+                progress != null -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("${(progress * 100).toInt()}%", color = Palette.accent, fontSize = 12.sp)
+                    OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.common_cancel)) }
+                }
                 info.downloaded && info.sizeBytes > 0 -> OutlinedButton(onClick = onDelete) { Text(stringResource(R.string.common_delete)) }
                 info.downloaded -> Text(stringResource(R.string.phoneSettings_ready), color = Palette.muted, fontSize = 12.sp)
                 else -> OutlinedButton(onClick = onDownload) { Text(stringResource(R.string.settings_download)) }

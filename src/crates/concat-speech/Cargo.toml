@@ -77,9 +77,10 @@ chatterbox = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]
 # SentencePiece vocabulary read by the tokenizers crate. A few hundred
 # megabytes a language, quick on any CPU; see pocket.rs.
 pocket = ["dep:concat-infer", "dep:concat-vision", "dep:tokenizers"]
-# Voice isolation: DeepFilterNet 3, carried in the app, run on ONNX Runtime's
-# CPU provider on every platform. See isolate.rs.
-isolate = ["dep:concat-vision", "dep:realfft"]
+# Vocal separation (Spleeter 2-stems ONNX, downloaded on demand: 0 MB in base APK).
+vocals = ["dep:concat-vision", "dep:realfft"]
+# Voice isolation: DeepFilterNet 3, carried in the desktop app, plus Spleeter 2-stems.
+isolate = ["vocals"]
 # Beats: Beat This! small, carried in the app, on the CPU. See beats.rs.
 beats = ["dep:concat-vision", "dep:realfft"]
 

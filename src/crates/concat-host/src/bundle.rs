@@ -532,6 +532,7 @@ fn resolve_source_path(raw: &str, project_dir: &Path) -> Result<PathBuf, String>
             "media",
             "media/stock",
             "media/color",
+            "media/stems",
             "audio",
             "assets",
             "cache",

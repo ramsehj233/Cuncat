@@ -34,7 +34,8 @@ use concat_vision::runtime::{Data, Input, Model};
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-use crate::isolate::{ChunkOut, Piece, Stems, Wav, Writer, channels_of, part};
+pub use crate::stems::{Progress, Stems};
+use crate::stems::{ChunkOut, Piece, Wav, Writer, channels_of, part};
 
 /// The networks' rate, and the stems'.
 pub const RATE: u32 = 44_100;
@@ -90,7 +91,7 @@ pub fn separate(
     stems: &Stems,
     workers: usize,
     cancel: &AtomicBool,
-    progress: crate::isolate::Progress<'_>,
+    progress: Progress<'_>,
 ) -> Result<(), Halt> {
     progress(0.0);
     let channels = channels_of(source, stream)?;

@@ -32,9 +32,11 @@ pub mod kokoro;
 pub mod parakeet;
 #[cfg(feature = "pocket")]
 pub mod pocket;
+#[cfg(feature = "vocals")]
+pub(crate) mod stems;
 pub mod transcribe;
 pub mod tts;
-#[cfg(feature = "isolate")]
+#[cfg(feature = "vocals")]
 pub mod vocals;
 pub mod words;
 

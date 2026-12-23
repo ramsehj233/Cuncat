@@ -12,6 +12,7 @@ import app.concat.editor.api.ConcatApi
 import app.concat.editor.api.ModelInfo
 import app.concat.editor.api.ModelsInfo
 import app.concat.editor.api.errorMessage
+import app.concat.editor.api.wasCancelled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,8 @@ data class ModelsState(
     val loaded: Boolean = false,
     /** Running downloads, by model id. */
     val downloads: Map<String, ModelDownload> = emptyMap(),
+    /** Model ids whose download cancellation is currently in flight. */
+    val cancelling: Set<String> = emptySet(),
     val error: String? = null,
 )
 
@@ -54,10 +57,17 @@ class ModelStore(private val context: Context, private val api: ConcatApi, priva
                 it.copy(downloads = it.downloads + (id to ModelDownload(event.optLong("received"), event.optLong("total"), event.optBoolean("unpacking"))))
             }
             "models.done" -> {
-                _state.update { it.copy(downloads = it.downloads - id) }
+                _state.update { it.copy(downloads = it.downloads - id, cancelling = it.cancelling - id) }
                 refresh()
             }
-            "models.failed" -> _state.update { it.copy(downloads = it.downloads - id, error = event.errorMessage(context.getString(R.string.phoneJobs_didNotWork))) }
+            "models.failed" -> _state.update { state ->
+                val userCancelled = event.wasCancelled() || id in state.cancelling
+                state.copy(
+                    downloads = state.downloads - id,
+                    cancelling = state.cancelling - id,
+                    error = if (userCancelled) state.error else event.errorMessage(context.getString(R.string.phoneJobs_didNotWork)),
+                )
+            }
         }
     }
 
@@ -88,6 +98,22 @@ class ModelStore(private val context: Context, private val api: ConcatApi, priva
                 throw error
             } catch (error: Exception) {
                 _state.update { it.copy(downloads = it.downloads - model.id, error = error.message) }
+            }
+        }
+    }
+
+    fun cancel(model: ModelInfo) {
+        if (model.id !in _state.value.downloads) return
+        _state.update { it.copy(cancelling = it.cancelling + model.id) }
+        scope.launch {
+            try {
+                api.modelsCancel(kindOf(model))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "models.cancel failed for ${model.id}", error)
+            } finally {
+                _state.update { it.copy(downloads = it.downloads - model.id, cancelling = it.cancelling - model.id) }
             }
         }
     }

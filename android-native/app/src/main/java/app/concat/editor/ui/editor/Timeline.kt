@@ -74,6 +74,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Where a dragged clip lands: a lane that exists, or a new one above or below them all. */
@@ -179,6 +181,8 @@ fun Timeline(
     var fling by remember { mutableStateOf<Job?>(null) }
     /** Vertical scroll when the lanes overflow; null follows the main track. */
     var scrollY by remember { mutableStateOf<Float?>(null) }
+    /** Live timeline scroll position while edge-auto-scrolling a clip trim/extend handle. */
+    var trimPositionOverride by remember { mutableStateOf<Double?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val measurer = rememberTextMeasurer()
@@ -230,7 +234,7 @@ fun Timeline(
             .pointerInput(Unit) {
                 fun scaleNow() = if (pxPerSecond <= 0f) 64.dp.toPx() else pxPerSecond
                 val snapPx = 10.dp.toPx()
-                val handlePx = 16.dp.toPx()
+                val handlePx = 20.dp.toPx()
                 val handleWidth = HANDLE.toPx()
 
                 /** The nearest snap point to any of [times] within reach, as (point, which time). */
@@ -299,28 +303,75 @@ fun Timeline(
                             var delta = 0.0
                             var lastSnap: Double? = null
                             var atLimit = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                change.consume()
-                                val wanted = ((change.position.x - down.position.x) / scale).toDouble()
+                            var pointerX = down.position.x
+                            var livePlayhead = playhead
+                            val edgeZone = 56.dp.toPx()
+                            val baseSpeedPx = 170.dp.toPx()
+                            val boostSpeedPx = 480.dp.toPx()
+                            val maxAutoScroll = max(currentView.duration + 120.0, chosen.end + 180.0)
+
+                            fun applyTrim(allowSnap: Boolean) {
+                                val wanted = ((pointerX - down.position.x) / scale).toDouble() + (livePlayhead - playhead)
                                 val raw = wanted.coerceIn(low, high)
                                 val limited = wanted != raw
                                 if (limited && !atLimit) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 atLimit = limited
                                 val moving = if (edge == "start") chosen.start + raw else chosen.end + raw
-                                val snapped = snap(listOf(moving), chosen.id, scale, playhead)
-                                if (snapped != null && snapped.first != lastSnap) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val snapped = if (allowSnap) snap(listOf(moving), chosen.id, scale, livePlayhead) else null
+                                if (snapped != null && snapped.first != lastSnap) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                                 lastSnap = snapped?.first
-                                delta = snapped?.let { (point, _) -> (point - if (edge == "start") chosen.start else chosen.end).coerceIn(low, high) } ?: raw
+                                delta = snapped?.let { (point, _) ->
+                                    (point - if (edge == "start") chosen.start else chosen.end).coerceIn(low, high)
+                                } ?: raw
                                 drag = if (edge == "start") {
                                     DragPreview(chosen.id, chosen.start + delta, chosen.duration - delta, row, snapped?.first)
                                 } else {
                                     DragPreview(chosen.id, chosen.start, chosen.duration + delta, row, snapped?.first)
                                 }
                             }
-                            drag = null
+
+                            // Smooth 60fps edge auto-scroll: dragging a clip/text handle toward the right
+                            // (or left) edge glides the timeline forward continuously while scrubbing the preview.
+                            val autoScrollJob = scope.launch {
+                                while (isActive) {
+                                    delay(16)
+                                    val rightDepth = pointerX - (size.width - edgeZone)
+                                    val leftDepth = edgeZone - pointerX
+                                    val currentWanted = ((pointerX - down.position.x) / scale).toDouble() + (livePlayhead - playhead)
+                                    if (rightDepth > 0f && currentWanted < high - 1e-4 && livePlayhead < maxAutoScroll) {
+                                        val factor = (rightDepth / edgeZone).coerceIn(0.15f, 2.2f)
+                                        val stepSec = ((baseSpeedPx + boostSpeedPx * factor) / scale).toDouble() * 0.016
+                                        livePlayhead = (livePlayhead + stepSec).coerceAtMost(maxAutoScroll)
+                                        trimPositionOverride = livePlayhead
+                                        scrub(livePlayhead.coerceAtMost(currentView.duration))
+                                        applyTrim(allowSnap = false)
+                                    } else if (leftDepth > 0f && currentWanted > low + 1e-4 && livePlayhead > 0.0) {
+                                        val factor = (leftDepth / edgeZone).coerceIn(0.15f, 2.2f)
+                                        val stepSec = ((baseSpeedPx + boostSpeedPx * factor) / scale).toDouble() * 0.016
+                                        livePlayhead = (livePlayhead - stepSec).coerceAtLeast(0.0)
+                                        trimPositionOverride = livePlayhead
+                                        scrub(livePlayhead.coerceAtMost(currentView.duration))
+                                        applyTrim(allowSnap = false)
+                                    }
+                                }
+                            }
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    change.consume()
+                                    pointerX = change.position.x
+                                    val inEdgeZone = pointerX > size.width - edgeZone || pointerX < edgeZone
+                                    applyTrim(allowSnap = !inEdgeZone)
+                                }
+                            } finally {
+                                autoScrollJob.cancel()
+                                trimPositionOverride = null
+                                drag = null
+                            }
                             if (abs(delta) > 1e-4) trim(chosen.id, edge, delta)
                             return@awaitEachGesture
                         }
@@ -454,8 +505,9 @@ fun Timeline(
     ) {
         val scale = if (pxPerSecond <= 0f) 64.dp.toPx() else pxPerSecond
         val centre = size.width / 2f
+        val shownPosition = trimPositionOverride ?: position
         val layout = layoutLanes(view, size.height, scrollY, this)
-        fun x(seconds: Double) = centre + ((seconds - position) * scale).toFloat()
+        fun x(seconds: Double) = centre + ((seconds - shownPosition) * scale).toFloat()
         // Read so a strip or an outline landing draws the timeline again.
         media.version
 
@@ -480,7 +532,7 @@ fun Timeline(
                     drawClip(
                         measurer, glyphs, media, projectPath, view, clip, x(clip.start), x(clip.end), row,
                         alpha = if (beingMoved) 0.3f else 1f,
-                        position = position,
+                        position = shownPosition,
                     )
                 }
             }
@@ -513,7 +565,7 @@ fun Timeline(
                     }
                     val left = x(moving.start)
                     val right = x(moving.start + moving.duration)
-                    drawClip(measurer, glyphs, media, projectPath, view, clip, left, right, row, alpha = 0.92f, position = position)
+                    drawClip(measurer, glyphs, media, projectPath, view, clip, left, right, row, alpha = 0.92f, position = shownPosition)
                     drawSelection(measurer, clip.copy(start = moving.start, duration = moving.duration), left, right, row, 1f)
                 }
                 moving.snappedAt?.let { at ->
@@ -522,7 +574,7 @@ fun Timeline(
             }
         }
 
-        drawRuler(measurer, position, scale, centre)
+        drawRuler(measurer, shownPosition, scale, centre)
 
         // The playhead: a 2dp lime line with a knob that springs under a finger.
         val head = ConcatColors.accent

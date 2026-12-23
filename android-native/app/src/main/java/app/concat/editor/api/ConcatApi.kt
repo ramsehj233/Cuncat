@@ -230,6 +230,10 @@ class ConcatApi(val engine: EngineBridge) {
 
     suspend fun modelsDelete(kind: String, id: String) = request(method("models.delete").put("kind", kind).put("id", id))
 
+    /** `models.cancel`: cancels an in-flight language/speech model download cleanly. */
+    suspend fun modelsCancel(kind: String? = null) =
+        request(method("models.cancel").apply { if (kind != null) put("kind", kind) })
+
     // -- captions --
 
     /** Starts hearing [clipId]; the job's name. Its words come in `captions.done`. */
@@ -378,6 +382,40 @@ class ConcatApi(val engine: EngineBridge) {
         request(method("project.importBundle").put("bundle", bundle).put("location", location)) as JSONObject,
     )
 
+    /** `project.setFrameMask`: sets the active sequence's global rounded rectangle frame mask. */
+    suspend fun projectSetFrameMask(path: String, mask: ProjectFrameMask): ProjectView = view(
+        method("project.setFrameMask").put("path", path).put("mask", mask.toJson()),
+    )
+
+    // -- Vocal Isolation (Fast DSP + On-Demand Offline ONNX 2-Stems) --
+
+    /** `voice.status`: reports whether the 2-stems ONNX vocal model is installed locally. */
+    suspend fun voiceStatus(): VoiceStatusInfo = VoiceStatusInfo.from(
+        request(method("voice.status")) as JSONObject,
+    )
+
+    /** `voice.download`: downloads the 2-stems ONNX vocal model in the background; returns job id. */
+    suspend fun voiceDownload(): String =
+        (request(method("voice.download")) as JSONObject).getString("job")
+
+    /** `voice.analyse`: runs 2-stems AI vocal separation in the background; returns job id. */
+    suspend fun voiceAnalyse(path: String, clipId: String? = null): String =
+        (
+            request(
+                method("voice.analyse").put("path", path).apply {
+                    if (clipId != null) put("clipId", clipId)
+                },
+            ) as JSONObject
+        ).getString("job")
+
+    /** `voice.splitTracks`: creates 2 aligned audio tracks (Vocals + Instrumental) beneath [clipId] and mutes original. */
+    suspend fun voiceSplitTracks(path: String, clipId: String): ProjectView = view(
+        method("voice.splitTracks").put("path", path).put("clipId", clipId),
+    )
+
+    /** `voice.cancel`: cancels an in-flight AI vocal model download or separation job cleanly. */
+    suspend fun voiceCancel(job: String = "") = request(method("voice.cancel").put("job", job))
+
     private fun method(name: String) = JSONObject().put("method", name)
 
     private companion object {
@@ -514,6 +552,10 @@ object Commands {
     /** Sets or removes AI background removal cutout on a clip. */
     fun setClipCutout(clipId: String, cutout: JSONObject?) =
         op("setClipCutout").put("clipId", clipId).put("cutout", cutout ?: JSONObject.NULL)
+
+    /** Sets or clears AI voice/vocal isolation (`VoiceMix`) on a clip. */
+    fun setClipVoice(clipId: String, voice: JSONObject?) =
+        op("setClipVoice").put("clipId", clipId).put("voice", voice ?: JSONObject.NULL)
 
     /** Extracts a video clip's audio stream onto its own audio track while keeping exact timeline sync. */
     fun detachAudio(clipId: String) = op("detachAudio").put("clipId", clipId)

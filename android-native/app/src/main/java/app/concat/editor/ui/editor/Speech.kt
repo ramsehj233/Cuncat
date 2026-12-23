@@ -182,7 +182,7 @@ fun SpeechSheet(speech: SpeechViewModel, editor: EditorViewModel, onDismiss: () 
                 enabled = !ui.running,
             )
             SectionLabel(stringResource(R.string.common_model))
-            ModelPicker(models.info.speech, ui.model, models.downloads, { speech.chooseModel(it.id) }, store::download)
+            ModelPicker(models.info.speech, ui.model, models.downloads, { speech.chooseModel(it.id) }, store::download, store::cancel)
             if (voices.isNotEmpty()) {
                 SectionLabel(stringResource(R.string.speech_voice))
                 ChoiceChips(voices.map { it.id }, ui.voice ?: -1, { id -> voiceName(voices.first { it.id == id }.name) }, speech::chooseVoice)

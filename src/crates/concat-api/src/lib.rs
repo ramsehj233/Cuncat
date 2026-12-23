@@ -39,6 +39,7 @@ pub mod wire;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -63,7 +64,7 @@ pub use message::{
     CaptionSegment, CaptionStyleInfo, CaptionWord, CaptionWordInfo, CaptionsEdited, ClipBounds,
     Dirs, Done, EditorView, ErrorCode, Event, ExportSpec, Fill, JobState, JobStatus, ModelInfo,
     ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture, Reply, Request, Response, SettingsView,
-    ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    ShapeCard, Started, VersionInfo, VoiceItem, VoiceStatusInfo, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -263,6 +264,10 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
+    /// Whether an AI 2-stems vocal model download or separation job is active.
+    voice_busy: Arc<AtomicBool>,
+    /// Cooperative cancel flag shared with the active AI vocal job.
+    voice_cancel: Arc<AtomicBool>,
 }
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
@@ -272,6 +277,7 @@ pub struct Api {
 pub struct Stopper {
     book: Arc<job::Book>,
     cutouts: Arc<Cutouts>,
+    voice_cancel: Arc<AtomicBool>,
 }
 
 impl Stopper {
@@ -291,6 +297,7 @@ impl Stopper {
             // A job still finding masks is in the analysis, not the
             // render; the analysis is this API's own.
             self.cutouts.cancel();
+            self.voice_cancel.store(true, Ordering::Relaxed);
         }
         running
     }
@@ -331,6 +338,8 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
+            voice_busy: Arc::new(AtomicBool::new(false)),
+            voice_cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -354,6 +363,7 @@ impl Api {
         Stopper {
             book: Arc::clone(&self.book),
             cutouts: Arc::clone(&self.cutouts),
+            voice_cancel: Arc::clone(&self.voice_cancel),
         }
     }
 
@@ -744,6 +754,55 @@ impl Api {
                 .map_err(ApiError::failed)?;
                 Ok(Reply::Project(info))
             }
+            Request::ProjectGetFrameMask { path } => {
+                let session = self.session(&path)?;
+                let doc = session.document();
+                let mask = session
+                    .showing()
+                    .and_then(|seq_id| doc.sequences.get(seq_id))
+                    .map(|seq| concat_export::frame_mask::read_from_sequence(seq))
+                    .unwrap_or_default();
+                Ok(Reply::FrameMask(mask.into()))
+            }
+            Request::ProjectSetFrameMask { path, mask } => {
+                let session = self.session(&path)?;
+                let sequence = session.showing().ok_or_else(|| {
+                    ApiError::new(ErrorCode::Refused, "There is no timeline open")
+                })?;
+                let model_mask: concat_export::frame_mask::ProjectFrameMask = mask.into();
+                let raw = model_mask.to_raw();
+                view(self.apply_doc(
+                    &path,
+                    DocCommand::SetTimelineField {
+                        sequence,
+                        key: concat_export::frame_mask::RESIDUAL_KEY.to_owned(),
+                        value: raw,
+                    },
+                )?)
+            }
+            Request::ModelsCancel { kind } => {
+                match kind.as_deref() {
+                    Some("transcriber") => self.transcriber.cancel_download(),
+                    Some("speech") => self.speech.cancel_download(),
+                    _ => {
+                        self.transcriber.cancel_download();
+                        self.speech.cancel_download();
+                    }
+                }
+                Ok(Reply::Done(Done {}))
+            }
+            Request::VoiceStatus => Ok(Reply::VoiceStatus(self.voice_status())),
+            Request::VoiceDownload => Ok(Reply::Started(self.voice_download()?)),
+            Request::VoiceAnalyse { path, clip_id } => {
+                Ok(Reply::Started(self.voice_analyse(&path, clip_id.as_deref())?))
+            }
+            Request::VoiceSplitTracks { path, clip_id } => {
+                view(self.voice_split_tracks(&path, &clip_id)?)
+            }
+            Request::VoiceCancel { job } => {
+                self.voice_cancel(&job)?;
+                Ok(Reply::Done(Done {}))
+            }
         }
     }
 
@@ -1028,6 +1087,7 @@ impl Api {
                 .into_iter()
                 .filter(|(_, request)| !Stabilizers::outstanding(request).is_empty())
                 .collect();
+        let voices = missing_voice_requests(&document, &project_dir);
         // In a worker where this program serves them, as the window's own
         // exports are: a crash there is an `export.failed` for the caller,
         // not this process gone (#762). The worker paints the titles.
@@ -1075,6 +1135,8 @@ impl Api {
             cutouts: Arc::clone(&self.cutouts),
             steadies,
             stabilizers: Arc::clone(&self.stabilizers),
+            voices,
+            data_dir: self.dirs.data.clone(),
             events: Arc::clone(&self.events),
         };
         // On the scheduler's foreground lane, across the cores it grants:
@@ -1111,6 +1173,7 @@ impl Api {
         // the render itself.
         self.cutouts.cancel();
         self.stabilizers.cancel();
+        self.voice_cancel.store(true, Ordering::Relaxed);
         self.exporter.cancel();
         Ok(())
     }
@@ -2256,6 +2319,503 @@ impl Api {
             .map_err(ApiError::failed)
     }
 
+    /// [`Request::VoiceStatus`].
+    fn voice_status(&self) -> VoiceStatusInfo {
+        VoiceStatusInfo {
+            installed: voice_models_installed(&self.dirs.data),
+            size_bytes: voice_models_size_bytes(),
+            busy: self.voice_busy.load(Ordering::Relaxed),
+        }
+    }
+
+    /// [`Request::VoiceDownload`]: downloads both Spleeter 2-stems ONNX networks
+    /// on demand without blocking the UI thread.
+    fn voice_download(&mut self) -> Result<Started, ApiError> {
+        if self
+            .voice_busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "an AI vocal isolation job is already running",
+            ));
+        }
+        self.voice_cancel.store(false, Ordering::SeqCst);
+        let started = Started {
+            job: self.jobs.mint(),
+            path: String::new(),
+            output: String::new(),
+        };
+        let job = started.job.clone();
+        let events = Arc::clone(&self.events);
+        let busy = Arc::clone(&self.voice_busy);
+        let cancel = Arc::clone(&self.voice_cancel);
+        let data = self.dirs.data.clone();
+        match self.background(started, "voice-download", move || {
+            let _guard = BusyGuard(busy);
+            events(Event::VoiceProgress {
+                job: job.clone(),
+                path: String::new(),
+                fetching: true,
+                fraction: 0.0,
+            });
+            let mut last = -1.0f32;
+            let outcome = run_catching("voice download", || {
+                fetch_vocal_networks(&data, &cancel, &mut |fraction| {
+                    if (fraction - last).abs() >= 0.01 || fraction >= 1.0 {
+                        last = fraction;
+                        events(Event::VoiceProgress {
+                            job: job.clone(),
+                            path: String::new(),
+                            fetching: true,
+                            fraction,
+                        });
+                    }
+                })
+                .map(|_| ())
+            });
+            match outcome {
+                Ok(()) => Event::VoiceDone {
+                    job,
+                    path: String::new(),
+                    clip_id: String::new(),
+                    vocals_path: String::new(),
+                    instrumental_path: String::new(),
+                },
+                Err(halt) => Event::VoiceFailed {
+                    job,
+                    path: String::new(),
+                    error: halt_error(halt, "The AI vocal model download was cancelled"),
+                },
+            }
+        }) {
+            Ok(started) => Ok(started),
+            Err(error) => {
+                self.voice_busy.store(false, Ordering::SeqCst);
+                Err(error)
+            }
+        }
+    }
+
+    /// [`Request::VoiceAnalyse`]: runs Spleeter 2-stems ONNX separation on a background
+    /// thread (downloading the ONNX models first if absent) so preview, export, and
+    /// `voice.splitTracks` can read `voice.wav` and `rest.wav`.
+    fn voice_analyse(
+        &mut self,
+        path: &str,
+        clip_id: Option<&str>,
+    ) -> Result<Started, ApiError> {
+        if self
+            .voice_busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "an AI vocal isolation job is already running",
+            ));
+        }
+        let prep: Result<(String, String, Vec<VoiceWork>), ApiError> = (|| {
+            let session = self.session(path)?;
+            let project_path = session.path().to_owned();
+            let project_dir = PathBuf::from(&project_path);
+            let doc = session.document();
+            if let Some(cid) = clip_id {
+                let clip = facts(&doc, cid)?;
+                let media = clip.media.as_ref().ok_or_else(|| {
+                    ApiError::invalid(format!("clip {cid} has no audio media file"))
+                })?;
+                if !media.has_sound {
+                    return Err(ApiError::invalid("the selected clip has no audio track"));
+                }
+                let dir = concat_export::voice_stems_dir(
+                    &project_dir,
+                    &media.path,
+                    clip.stream,
+                    &dm::VoiceKind::Vocals,
+                );
+                Ok((
+                    project_path,
+                    cid.to_owned(),
+                    vec![VoiceWork {
+                        source: PathBuf::from(&media.path),
+                        stream: clip.stream.map(|s| s as usize),
+                        dir,
+                    }],
+                ))
+            } else {
+                let works = missing_voice_requests(&doc, &project_dir);
+                Ok((project_path, String::new(), works))
+            }
+        })();
+        let (project_path, target_clip, works) = match prep {
+            Ok(v) => v,
+            Err(error) => {
+                self.voice_busy.store(false, Ordering::SeqCst);
+                return Err(error);
+            }
+        };
+        self.voice_cancel.store(false, Ordering::SeqCst);
+        let started = Started {
+            job: self.jobs.mint(),
+            path: project_path.clone(),
+            output: String::new(),
+        };
+        let job = started.job.clone();
+        let events = Arc::clone(&self.events);
+        let busy = Arc::clone(&self.voice_busy);
+        let cancel = Arc::clone(&self.voice_cancel);
+        let data = self.dirs.data.clone();
+        let monitor = self.monitor.clone();
+        match self.background(started, "voice-isolate", move || {
+            let _guard = BusyGuard(busy);
+            let mut last_vocals = String::new();
+            let mut last_inst = String::new();
+            let outcome = run_catching("voice separation", || {
+                let mut networks: Option<concat_speech::vocals::Networks> = None;
+                let total_works = works.len().max(1) as f32;
+                for (idx, work) in works.iter().enumerate() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(Halt::Cancelled);
+                    }
+                    let stems = concat_speech::vocals::Stems {
+                        voice: work.dir.join("voice.wav"),
+                        rest: work.dir.join("rest.wav"),
+                    };
+                    if stems.voice.is_file() && stems.rest.is_file() {
+                        last_vocals = stems.voice.to_string_lossy().into_owned();
+                        last_inst = stems.rest.to_string_lossy().into_owned();
+                        continue;
+                    }
+                    if networks.is_none() {
+                        let mut last_fetch = -1.0f32;
+                        let loaded = fetch_vocal_networks(&data, &cancel, &mut |fraction| {
+                            if (fraction - last_fetch).abs() >= 0.01 || fraction >= 1.0 {
+                                last_fetch = fraction;
+                                events(Event::VoiceProgress {
+                                    job: job.clone(),
+                                    path: project_path.clone(),
+                                    fetching: true,
+                                    fraction,
+                                });
+                            }
+                        })?;
+                        networks = Some(loaded);
+                    }
+                    std::fs::create_dir_all(&work.dir).map_err(|error| {
+                        Halt::Failed(format!(
+                            "could not create {}: {error}",
+                            work.dir.display()
+                        ))
+                    })?;
+                    let workers = concat_speech::vocals::workers_for(concat_host::memory::total());
+                    let mut last_sep = -1.0f32;
+                    events(Event::VoiceProgress {
+                        job: job.clone(),
+                        path: project_path.clone(),
+                        fetching: false,
+                        fraction: idx as f32 / total_works,
+                    });
+                    if let Some(nets) = networks.as_ref() {
+                        concat_speech::vocals::separate(
+                            &work.source,
+                            work.stream,
+                            nets,
+                            &stems,
+                            workers,
+                            &cancel,
+                            &mut |fraction| {
+                                let overall =
+                                    ((idx as f32 + fraction.clamp(0.0, 1.0)) / total_works)
+                                        .clamp(0.0, 1.0);
+                                if (overall - last_sep).abs() >= 0.01 || overall >= 1.0 {
+                                    last_sep = overall;
+                                    events(Event::VoiceProgress {
+                                        job: job.clone(),
+                                        path: project_path.clone(),
+                                        fetching: false,
+                                        fraction: overall,
+                                    });
+                                }
+                            },
+                        )?;
+                    }
+                    last_vocals = stems.voice.to_string_lossy().into_owned();
+                    last_inst = stems.rest.to_string_lossy().into_owned();
+                }
+                Ok(())
+            });
+            match outcome {
+                Ok(()) => {
+                    monitor.forget_plan();
+                    Event::VoiceDone {
+                        job,
+                        path: project_path,
+                        clip_id: target_clip,
+                        vocals_path: last_vocals,
+                        instrumental_path: last_inst,
+                    }
+                }
+                Err(halt) => Event::VoiceFailed {
+                    job,
+                    path: project_path,
+                    error: halt_error(halt, "AI vocal isolation was cancelled"),
+                },
+            }
+        }) {
+            Ok(started) => Ok(started),
+            Err(error) => {
+                self.voice_busy.store(false, Ordering::SeqCst);
+                Err(error)
+            }
+        }
+    }
+
+    /// [`Request::VoiceSplitTracks`]: copies the separated `voice.wav` and `rest.wav`
+    /// into `<project>/media/stems/` (durable & portable in `.cuncat` bundles), creates
+    /// 2 audio tracks beneath `clip_id` aligned to its exact trim window, and mutes the
+    /// original clip.
+    fn voice_split_tracks(&mut self, path: &str, clip_id: &str) -> Result<EditorView, ApiError> {
+        let (
+            project_dir,
+            item_id,
+            media_path,
+            stream,
+            base_name,
+            clip_start,
+            clip_duration,
+            source_start,
+            clip_speed,
+            clip_volume,
+            cleaned_filters,
+        ) = {
+            let session = self.session(path)?;
+            let project_dir = PathBuf::from(session.path());
+            let doc = session.document();
+            let clip = facts(&doc, clip_id)?;
+            let media = clip.media.as_ref().ok_or_else(|| {
+                ApiError::invalid(format!("clip {clip_id} has no audio media file"))
+            })?;
+            let id: ItemId = clip_id
+                .parse()
+                .map_err(|_| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            let item = doc.items.get(id).ok_or_else(|| {
+                ApiError::invalid(format!("no clip {clip_id} on the timeline"))
+            })?;
+            let base_name = if item.name.trim().is_empty() {
+                media.name.clone()
+            } else {
+                item.name.clone()
+            };
+            let cleaned: Vec<dm::Effect> = item
+                .filters
+                .iter()
+                .filter(|fx| {
+                    fx.package != "concat.vocal-isolate-fast"
+                        && fx.package != "concat.vocal-remove-fast"
+                })
+                .cloned()
+                .collect();
+            (
+                project_dir,
+                id,
+                media.path.clone(),
+                clip.stream,
+                base_name,
+                clip.start,
+                clip.duration,
+                clip.source_start,
+                clip.speed.clamp(0.0625, 16.0),
+                item.sound.volume.value,
+                cleaned,
+            )
+        };
+
+        let stems_dir = concat_export::voice_stems_dir(
+            &project_dir,
+            &media_path,
+            stream,
+            &dm::VoiceKind::Vocals,
+        );
+        let src_vocals = stems_dir.join("voice.wav");
+        let src_inst = stems_dir.join("rest.wav");
+        if !src_vocals.is_file() || !src_inst.is_file() {
+            return Err(ApiError::failed(
+                "AI vocal stems are not ready yet; run voice.analyse first",
+            ));
+        }
+
+        let out_dir = project_dir.join("media").join("stems");
+        std::fs::create_dir_all(&out_dir).map_err(|error| {
+            ApiError::failed(format!("could not create {}: {error}", out_dir.display()))
+        })?;
+        let safe_base: String = base_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(36)
+            .collect();
+        let safe_base = if safe_base.is_empty() {
+            "audio".to_owned()
+        } else {
+            safe_base
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let vocals_dst = out_dir.join(format!("{safe_base}_{stamp}_vocals.wav"));
+        let inst_dst = out_dir.join(format!("{safe_base}_{stamp}_instrumental.wav"));
+        std::fs::copy(&src_vocals, &vocals_dst).map_err(|error| {
+            ApiError::failed(format!(
+                "could not copy vocals stem to {}: {error}",
+                vocals_dst.display()
+            ))
+        })?;
+        std::fs::copy(&src_inst, &inst_dst).map_err(|error| {
+            ApiError::failed(format!(
+                "could not copy instrumental stem to {}: {error}",
+                inst_dst.display()
+            ))
+        })?;
+
+        let vocals_str = vocals_dst.to_string_lossy().into_owned();
+        let inst_str = inst_dst.to_string_lossy().into_owned();
+        let vocals_media_id = self
+            .import(path, &vocals_str)?
+            .created_id
+            .ok_or_else(|| ApiError::failed("could not import vocals stem WAV"))?;
+        let inst_media_id = self
+            .import(path, &inst_str)?
+            .created_id
+            .ok_or_else(|| ApiError::failed("could not import instrumental stem WAV"))?;
+
+        let place_stem = |api: &mut Api, media_id: String, label: String| -> Result<(), ApiError> {
+            let track_id = api
+                .apply(path, Command::AddTrack { bottom: true })?
+                .created_id
+                .ok_or_else(|| ApiError::failed("could not create audio track for stem"))?;
+            let added_id = api
+                .apply(
+                    path,
+                    Command::AddClip {
+                        media_id,
+                        track_id: track_id.clone(),
+                        start: clip_start,
+                        ripple: false,
+                    },
+                )?
+                .created_id
+                .ok_or_else(|| ApiError::failed("could not place stem clip on timeline"))?;
+            if (clip_speed - 1.0).abs() > 1e-3 {
+                let _ = api.apply(
+                    path,
+                    Command::SetClipSpeed {
+                        clip_id: added_id.clone(),
+                        speed: clip_speed,
+                        ripple: false,
+                    },
+                );
+            }
+            if source_start > 1e-3 {
+                let head_delta = source_start / clip_speed;
+                let _ = api.apply(
+                    path,
+                    Command::TrimClip {
+                        clip_id: added_id.clone(),
+                        edge: wire::TrimEdge::Start,
+                        delta: head_delta,
+                        ripple: false,
+                    },
+                );
+                let _ = api.apply(
+                    path,
+                    Command::MoveClips {
+                        moves: vec![wire::ClipMove {
+                            clip_id: added_id.clone(),
+                            start: clip_start,
+                            track_id: Some(track_id),
+                        }],
+                    },
+                );
+            }
+            let cur_dur = api
+                .session(path)
+                .ok()
+                .and_then(|s| facts(&s.document(), &added_id).ok())
+                .map(|f| f.duration)
+                .unwrap_or(clip_duration);
+            if cur_dur > clip_duration + 1e-3 {
+                let _ = api.apply(
+                    path,
+                    Command::TrimClip {
+                        clip_id: added_id.clone(),
+                        edge: wire::TrimEdge::End,
+                        delta: clip_duration - cur_dur,
+                        ripple: false,
+                    },
+                );
+            }
+            let _ = api.apply(
+                path,
+                Command::UpdateClip {
+                    clip_id: added_id,
+                    patch: wire::ClipPatch {
+                        name: Some(label),
+                        volume: Some(clip_volume),
+                        ..Default::default()
+                    },
+                },
+            );
+            Ok(())
+        };
+
+        place_stem(self, vocals_media_id, format!("{base_name} (Vocals)"))?;
+        place_stem(self, inst_media_id, format!("{base_name} (Instrumental)"))?;
+
+        let mute_orig = DocCommand::Batch {
+            commands: vec![
+                DocCommand::SetClipVoice {
+                    item: item_id,
+                    voice: None,
+                },
+                DocCommand::UpdateClip {
+                    item: item_id,
+                    patch: concat_doc::commands::ItemPatch {
+                        muted: Some(true),
+                        filters: Some(cleaned_filters),
+                        ..Default::default()
+                    },
+                },
+            ],
+        };
+        let updated = self.apply_doc(path, mute_orig)?;
+        self.monitor.forget_plan();
+        Ok(updated)
+    }
+
+    /// [`Request::VoiceCancel`].
+    fn voice_cancel(&mut self, job: &str) -> Result<(), ApiError> {
+        self.jobs.reap(&self.book);
+        if !job.is_empty()
+            && !self.jobs.running.iter().any(|(name, _)| name == job)
+            && !self.voice_busy.load(Ordering::Relaxed)
+        {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no job {job} is running"),
+            ));
+        }
+        self.voice_cancel.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// [`Request::CaptionsCancel`].
     fn cancel_transcription(&mut self, job: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
@@ -2441,6 +3001,8 @@ struct ExportJob {
     cutouts: Arc<Cutouts>,
     steadies: Vec<(String, StabilizeRequest)>,
     stabilizers: Arc<Stabilizers>,
+    voices: Vec<VoiceWork>,
+    data_dir: PathBuf,
     events: EventSink,
 }
 
@@ -2451,6 +3013,7 @@ impl ExportJob {
         let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.masks(&slot)
                 .and_then(|()| self.steadies(&slot))
+                .and_then(|()| self.voices(&slot))
                 .and_then(|()| self.draw(&slot))
         })) {
             Ok(outcome) => outcome,
@@ -2563,6 +3126,175 @@ impl ExportJob {
             })?;
         }
         Ok(())
+    }
+
+    /// Ensures any missing AI vocal separation stems referenced by clips on
+    /// the timeline exist before export rendering (e.g. after importing a `.cuncat` bundle).
+    fn voices(&self, slot: &concat_host::jobs::Job) -> Result<(), Halt> {
+        if self.voices.is_empty() {
+            return Ok(());
+        }
+        let cancel = slot.cancel_flag();
+        let networks = fetch_vocal_networks(&self.data_dir, cancel, &mut |fraction| {
+            (self.events)(Event::VoiceProgress {
+                job: self.name.clone(),
+                path: self.path.clone(),
+                fetching: true,
+                fraction,
+            });
+        })?;
+        let workers = concat_speech::vocals::workers_for(concat_host::memory::total());
+        for work in &self.voices {
+            if slot.cancelled() {
+                return Err(Halt::Cancelled);
+            }
+            let stems = concat_speech::vocals::Stems {
+                voice: work.dir.join("voice.wav"),
+                rest: work.dir.join("rest.wav"),
+            };
+            if stems.voice.is_file() && stems.rest.is_file() {
+                continue;
+            }
+            std::fs::create_dir_all(&work.dir).map_err(|error| {
+                Halt::Failed(format!("could not create {}: {error}", work.dir.display()))
+            })?;
+            concat_speech::vocals::separate(
+                &work.source,
+                work.stream,
+                &networks,
+                &stems,
+                workers,
+                cancel,
+                &mut |fraction| {
+                    (self.events)(Event::VoiceProgress {
+                        job: self.name.clone(),
+                        path: self.path.clone(),
+                        fetching: false,
+                        fraction,
+                    });
+                },
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// One media file requiring AI 2-stems vocal separation.
+struct VoiceWork {
+    source: PathBuf,
+    stream: Option<usize>,
+    dir: PathBuf,
+}
+
+/// Clears `voice_busy` on scope exit even if a background thread unwinds.
+struct BusyGuard(Arc<AtomicBool>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn voice_models_installed(data: &Path) -> bool {
+    concat_vision::models::installed(data, concat_vision::models::ModelId::SpleeterVocals)
+        && concat_vision::models::installed(
+            data,
+            concat_vision::models::ModelId::SpleeterAccompaniment,
+        )
+}
+
+fn voice_models_size_bytes() -> u64 {
+    concat_vision::models::ModelId::SpleeterVocals.spec().bytes
+        + concat_vision::models::ModelId::SpleeterAccompaniment
+            .spec()
+            .bytes
+}
+
+fn fetch_vocal_networks(
+    data: &Path,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<concat_speech::vocals::Networks, Halt> {
+    let vocals = concat_host::cutout::fetch_model(
+        data,
+        concat_vision::models::ModelId::SpleeterVocals,
+        cancel,
+        &mut |got, total| {
+            on_progress((got as f32 / total.max(1) as f32).clamp(0.0, 1.0) * 0.5);
+        },
+    )?;
+    let accompaniment = concat_host::cutout::fetch_model(
+        data,
+        concat_vision::models::ModelId::SpleeterAccompaniment,
+        cancel,
+        &mut |got, total| {
+            on_progress(0.5 + (got as f32 / total.max(1) as f32).clamp(0.0, 1.0) * 0.5);
+        },
+    )?;
+    Ok(concat_speech::vocals::Networks {
+        vocals,
+        accompaniment,
+    })
+}
+
+fn missing_voice_requests(doc: &Model, project_dir: &Path) -> Vec<VoiceWork> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let Some(seq_id) = doc.view.showing else {
+        return out;
+    };
+    for (lane_id, _) in doc.lanes.index().of(seq_id) {
+        for (item_id, _, _) in doc.items.index().on_lane(lane_id) {
+            let Some(item) = doc.items.get(item_id) else {
+                continue;
+            };
+            let Some(voice) = item.sound.voice.as_ref() else {
+                continue;
+            };
+            let dm::Content::Media(cut) = &item.content else {
+                continue;
+            };
+            let Some(media) = doc.media.get(cut.media) else {
+                continue;
+            };
+            if !media.has_sound {
+                continue;
+            }
+            let dir = concat_export::voice_stems_dir(
+                project_dir,
+                &media.path,
+                cut.stream,
+                &voice.kind,
+            );
+            if dir.join("voice.wav").is_file() && dir.join("rest.wav").is_file() {
+                continue;
+            }
+            if seen.insert(dir.clone()) {
+                out.push(VoiceWork {
+                    source: PathBuf::from(&media.path),
+                    stream: cut.stream.map(|s| s as usize),
+                    dir,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn run_catching<T>(label: &str, work: impl FnOnce() -> Result<T, Halt>) -> Result<T, Halt> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(outcome) => outcome,
+        Err(payload) => {
+            let message = if let Some(text) = payload.downcast_ref::<&str>() {
+                (*text).to_owned()
+            } else if let Some(text) = payload.downcast_ref::<String>() {
+                text.clone()
+            } else {
+                format!("Unexpected internal error during {label}")
+            };
+            eprintln!("{label} panicked (caught): {message}");
+            Err(Halt::Failed(message))
+        }
     }
 }
 
