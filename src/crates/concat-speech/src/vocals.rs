@@ -34,8 +34,8 @@ use concat_vision::runtime::{Data, Input, Model};
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-pub use crate::stems::{Progress, Stems};
 use crate::stems::{ChunkOut, Piece, Wav, Writer, channels_of, part};
+pub use crate::stems::{Progress, Stems};
 
 /// The networks' rate, and the stems'.
 pub const RATE: u32 = 44_100;
