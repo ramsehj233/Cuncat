@@ -504,7 +504,7 @@ fun CapCutFilterGrid(
     intensitySlot: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val (mediaPath, mediaKind, sourceSec) = remember(view?.path, selectedClip?.id, (position * 2.0).roundToInt()) {
+    val (mediaPath, mediaKind, sourceSec) = remember(view, selectedClip?.id, (position * 2.0).roundToInt()) {
         FilterThumbCache.resolvePreviewSource(view, selectedClip, position)
     }
     var baseFrame by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
