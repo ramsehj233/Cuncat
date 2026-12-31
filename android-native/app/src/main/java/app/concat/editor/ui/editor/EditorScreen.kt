@@ -101,6 +101,7 @@ import app.concat.editor.concat
 import app.concat.editor.ui.components.AccentButton
 import app.concat.editor.ui.components.ChoiceChip
 import app.concat.editor.ui.components.ConcatIcon
+import app.concat.editor.ui.components.ExpandablePanelHost
 import app.concat.editor.ui.components.GhostButton
 import app.concat.editor.ui.components.IconAction
 import app.concat.editor.ui.components.ToolButton
@@ -190,6 +191,8 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     var captionsTranslateShortcut by remember { mutableStateOf(false) }
     var captionsOpenNonce by remember { mutableIntStateOf(0) }
     var onlineCategory by remember { mutableStateOf(OnlineCategory.Sfx) }
+    var colorStudioTab by remember { mutableStateOf(CapCutColorTab.Adjust) }
+    var colorStudioNonce by remember { mutableIntStateOf(0) }
 
     // Pause when the app is covered; save when it is no longer seen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -288,19 +291,25 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
         val imeVisible = WindowInsets.isImeVisible
         val previewHeight: Dp = if (fullscreen) total - Dimens.topBar - Dimens.transport else total * Dimens.PREVIEW_SHARE
         Column(Modifier.fillMaxSize()) {
-            TopBar(
-                name = view?.name ?: "",
-                resolution = view?.let { resolutionLabel(it) } ?: "",
-                canExport = view != null && view.clips.isNotEmpty(),
-                saveState = ui.saveState,
-                lastSavedAt = ui.lastSavedAt,
-                autoSaveEnabled = ui.autoSaveEnabled,
-                onClose = { model.close(onClosed) },
-                onRename = { renaming = true },
-                onSave = model::saveProgress,
-                onSaveOptions = { saveDialog = true },
-                onExport = { exporting = true },
-            )
+            // Everything above the bottom toolbar shares one BoxWithConstraints so any panel
+            // can smoothly expand upward over the preview (~50% normal -> ~89% expanded) while
+            // staying clipped above the toolbar.
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                val sheetAreaHeight = maxHeight
+                Column(Modifier.fillMaxSize()) {
+                    TopBar(
+                        name = view?.name ?: "",
+                        resolution = view?.let { resolutionLabel(it) } ?: "",
+                        canExport = view != null && view.clips.isNotEmpty(),
+                        saveState = ui.saveState,
+                        lastSavedAt = ui.lastSavedAt,
+                        autoSaveEnabled = ui.autoSaveEnabled,
+                        onClose = { model.close(onClosed) },
+                        onRename = { renaming = true },
+                        onSave = model::saveProgress,
+                        onSaveOptions = { saveDialog = true },
+                        onExport = { exporting = true },
+                    )
 
             // The preview, letterboxed on the page.
             BoxWithConstraints(
@@ -568,39 +577,51 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                 onFullscreen = { fullscreen = !fullscreen },
             )
 
-            if (!fullscreen) {
-                // Clipped, so a panel sliding up never draws over the toolbar.
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-                    val room = maxHeight
-                    if (view != null) {
-                        Timeline(
-                            view = view,
-                            projectPath = path,
-                            media = application.concat.media,
-                            position = ui.position,
-                            selected = ui.selected,
-                            onScrub = model::scrubTo,
-                            onSelect = {
-                                model.select(it)
-                                if (it != null) menu = Menu.Root
-                            },
-                            onMove = model::move,
-                            onTrim = model::trim,
-                            onAddMedia = ::addMedia,
-                            onTransition = { next ->
-                                model.select(next)
-                                panel = Panel.Transitions
-                            },
-                            onMuteTrack = model::setTrackSoundMuted,
-                            onCover = {
-                                model.select(null)
-                                panel = Panel.Cover
-                            },
-                            cover = coverImage,
-                        )
+                    if (!fullscreen) {
+                        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                            if (view != null) {
+                                Timeline(
+                                    view = view,
+                                    projectPath = path,
+                                    media = application.concat.media,
+                                    position = ui.position,
+                                    selected = ui.selected,
+                                    onScrub = model::scrubTo,
+                                    onSelect = {
+                                        model.select(it)
+                                        if (it != null) menu = Menu.Root
+                                    },
+                                    onMove = model::move,
+                                    onTrim = model::trim,
+                                    onAddMedia = ::addMedia,
+                                    onTransition = { next ->
+                                        model.select(next)
+                                        panel = Panel.Transitions
+                                    },
+                                    onMuteTrack = model::setTrackSoundMuted,
+                                    onCover = {
+                                        model.select(null)
+                                        panel = Panel.Cover
+                                    },
+                                    cover = coverImage,
+                                )
+                            }
+                        }
                     }
+                }
+
+                if (!fullscreen) {
                     PanelSlot(visible = panel != null, modifier = Modifier.align(Alignment.BottomCenter)) {
-                        Box(Modifier.fillMaxWidth().heightIn(max = room)) {
+                        ExpandablePanelHost(
+                            panelKey = shownPanel,
+                            availableHeight = sheetAreaHeight,
+                            forceCompact = perspectiveEditing || shownPanel == Panel.Mask,
+                            onDismiss = {
+                                perspectiveEditing = false
+                                perspectiveSnapshot = null
+                                panel = null
+                            },
+                        ) { _ ->
                             val close = { panel = null }
                             when (shownPanel) {
                                 Panel.Speed -> selected?.let { SpeedPanel(it, model::setSpeed, close) }
@@ -700,9 +721,25 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                         scopes = ui.colorScopes,
                                         presets = ui.colorPresets,
                                         busy = ui.colorBusy,
+                                        initialTab = colorStudioTab,
+                                        openNonce = colorStudioNonce,
+                                        filterTabContent = {
+                                            EmbeddedFilterTab(
+                                                catalogue = catalogue,
+                                                editor = model,
+                                                onMore = {
+                                                    catalogueAdjust = false
+                                                    catalogueShelf = Shelf.Filters
+                                                },
+                                                onPickLut = { pickCubeLut.launch(arrayOf("*/*")) },
+                                            )
+                                        },
                                         onUpdate = model::updateColorGrade,
                                         onApplyAllClips = model::applyColorGradeToAllClips,
-                                        onOpenFilters = { panel = Panel.Filters },
+                                        onOpenFilters = {
+                                            colorStudioTab = CapCutColorTab.Filter
+                                            colorStudioNonce++
+                                        },
                                         onPickReference = {
                                             pickColorRef.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         },
@@ -784,58 +821,68 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                         }
                     }
                 }
+            }
 
-                if (!imeVisible) {
-                    val tools = toolsFor(
-                        selected = selected,
-                        menu = menu,
-                        mainTrackId = mainTrackId,
-                        panel = panel,
-                        actions = ToolActions(
-                            openPanel = { target ->
-                                if (target == Panel.Captions && panel != Panel.Captions) {
-                                    captionsTranslateShortcut = false
-                                    captionsOpenNonce++
-                                }
-                                panel = if (panel == target) null else target
-                            },
-                            openTranslateCaptions = {
-                                captionsTranslateShortcut = true
+            if (!fullscreen && !imeVisible) {
+                val tools = toolsFor(
+                    selected = selected,
+                    menu = menu,
+                    mainTrackId = mainTrackId,
+                    panel = panel,
+                    colorStudioTab = colorStudioTab,
+                    actions = ToolActions(
+                        openPanel = { target ->
+                            if (target == Panel.Captions && panel != Panel.Captions) {
+                                captionsTranslateShortcut = false
                                 captionsOpenNonce++
-                                panel = Panel.Captions
-                            },
-                            openOnlineAssets = { cat ->
-                                onlineCategory = cat
-                                panel = Panel.OnlineAssets
-                            },
-                            setMenu = { menu = it },
-                            deselect = {
-                                model.select(null)
+                            }
+                            panel = if (panel == target) null else target
+                        },
+                        openColorStudio = { tab ->
+                            if (panel == Panel.ColorStudio && colorStudioTab == tab) {
                                 panel = null
-                            },
-                            addMedia = ::addMedia,
-                            addOverlay = { panel = Panel.StockOverlay },
-                            addAudio = { pickAudio.launch(arrayOf("audio/*")) },
-                            replace = { sound ->
-                                if (sound) pickReplacementSound.launch(arrayOf("audio/*"))
-                                else pickReplacement.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            },
-                            reversing = ui.reversing,
-                            view = view,
-                            selectMain = { model.selectAtPlayhead(mainTrackId) },
-                            split = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                model.split()
-                            },
-                            catalogue = { shelf, adjust ->
-                                catalogueAdjust = adjust
-                                catalogueShelf = shelf
-                            },
-                            model = model,
-                        ),
-                    )
-                    Toolbar(tools, key = "${selected?.kind}-${selected != null}-$menu")
-                }
+                            } else {
+                                colorStudioTab = tab
+                                colorStudioNonce++
+                                panel = Panel.ColorStudio
+                            }
+                        },
+                        openTranslateCaptions = {
+                            captionsTranslateShortcut = true
+                            captionsOpenNonce++
+                            panel = Panel.Captions
+                        },
+                        openOnlineAssets = { cat ->
+                            onlineCategory = cat
+                            panel = Panel.OnlineAssets
+                        },
+                        setMenu = { menu = it },
+                        deselect = {
+                            model.select(null)
+                            panel = null
+                        },
+                        addMedia = ::addMedia,
+                        addOverlay = { panel = Panel.StockOverlay },
+                        addAudio = { pickAudio.launch(arrayOf("audio/*")) },
+                        replace = { sound ->
+                            if (sound) pickReplacementSound.launch(arrayOf("audio/*"))
+                            else pickReplacement.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        },
+                        reversing = ui.reversing,
+                        view = view,
+                        selectMain = { model.selectAtPlayhead(mainTrackId) },
+                        split = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            model.split()
+                        },
+                        catalogue = { shelf, adjust ->
+                            catalogueAdjust = adjust
+                            catalogueShelf = shelf
+                        },
+                        model = model,
+                    ),
+                )
+                Toolbar(tools, key = "${selected?.kind}-${selected != null}-$menu")
             }
         }
 
@@ -1153,6 +1200,7 @@ private fun Toolbar(tools: List<Tool>, key: String) {
 
 private class ToolActions(
     val openPanel: (Panel) -> Unit,
+    val openColorStudio: (CapCutColorTab) -> Unit,
     val openTranslateCaptions: () -> Unit,
     val openOnlineAssets: (OnlineCategory) -> Unit,
     val setMenu: (Menu) -> Unit,
@@ -1174,7 +1222,14 @@ private class ToolActions(
 
 /** The toolbar for what is selected (or the menu open when nothing is): only what the engine does. */
 @Composable
-private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: Panel?, actions: ToolActions): List<Tool> {
+private fun toolsFor(
+    selected: Clip?,
+    menu: Menu,
+    mainTrackId: String?,
+    panel: Panel?,
+    colorStudioTab: CapCutColorTab,
+    actions: ToolActions,
+): List<Tool> {
     val a = actions
     val m = a.model
     fun open(which: Panel) = { a.openPanel(which) }
@@ -1197,28 +1252,32 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                         a.openPanel(Panel.Effects)
                     }
                 },
-                Tool(ConcatIcons.Filter, stringResource(R.string.mediaPane_filters), active = panel == Panel.Filters) {
+                Tool(
+                    ConcatIcons.Filter,
+                    stringResource(R.string.mediaPane_filters),
+                    active = panel == Panel.Filters || (panel == Panel.ColorStudio && colorStudioTab == CapCutColorTab.Filter),
+                ) {
                     if (a.view?.clips?.isNotEmpty() == true) {
                         a.selectMain()
-                        a.openPanel(Panel.Filters)
+                        a.openColorStudio(CapCutColorTab.Filter)
                     } else {
                         a.openPanel(Panel.Filters)
                     }
                 },
-                Tool(ConcatIcons.Pipette, stringResource(R.string.colorStudio_title), active = panel == Panel.ColorStudio) {
+                Tool(
+                    ConcatIcons.Sliders,
+                    stringResource(R.string.common_adjust),
+                    active = panel == Panel.ColorStudio && colorStudioTab != CapCutColorTab.Filter,
+                ) {
                     if (a.view?.clips?.isNotEmpty() == true) {
                         a.selectMain()
-                        a.openPanel(Panel.ColorStudio)
+                        a.openColorStudio(CapCutColorTab.Adjust)
                     }
                 },
                 Tool(ConcatIcons.Rows, stringResource(R.string.captions_captions), active = panel == Panel.Captions, onClick = open(Panel.Captions)),
                 Tool(ConcatIcons.Transition, stringResource(R.string.mediaPane_transitions), active = panel == Panel.Transitions, onClick = open(Panel.Transitions)),
                 Tool(ConcatIcons.Fit, stringResource(R.string.phoneEditor_aspect), active = panel == Panel.Aspect, onClick = open(Panel.Aspect)),
                 Tool(ConcatIcons.Slot, stringResource(R.string.clipInspector_background), active = panel == Panel.Background, onClick = open(Panel.Background)),
-                Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) {
-                    a.selectMain()
-                    if (a.view?.clips?.isNotEmpty() == true) a.catalogue(Shelf.Effects, true)
-                },
                 Tool(ConcatIcons.Import, stringResource(R.string.common_media), onClick = a.addMedia),
             )
             Menu.Audio -> listOf(
@@ -1305,12 +1364,25 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         add(Tool(ConcatIcons.Trash, stringResource(R.string.common_delete), onClick = m::delete))
         add(Tool(ConcatIcons.Copy, stringResource(R.string.studio_duplicate), onClick = m::duplicate))
         add(Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects, onClick = open(Panel.Effects)))
-        if (selected.kind != ClipKind.Audio) add(Tool(ConcatIcons.Filter, stringResource(R.string.mediaPane_filters), active = panel == Panel.Filters, onClick = open(Panel.Filters)))
         if (selected.kind != ClipKind.Audio) {
+            add(
+                Tool(
+                    ConcatIcons.Filter,
+                    stringResource(R.string.mediaPane_filters),
+                    active = panel == Panel.Filters || (panel == Panel.ColorStudio && colorStudioTab == CapCutColorTab.Filter),
+                ) { a.openColorStudio(CapCutColorTab.Filter) },
+            )
             val graded = selected.videoEffects.any { it.id == "concat.color-studio" && it.enabled }
-            add(Tool(ConcatIcons.Pipette, stringResource(R.string.colorStudio_title), active = panel == Panel.ColorStudio || graded, onClick = open(Panel.ColorStudio)))
+            add(
+                Tool(
+                    ConcatIcons.Sliders,
+                    stringResource(R.string.common_adjust),
+                    active = (panel == Panel.ColorStudio && colorStudioTab != CapCutColorTab.Filter) || graded,
+                ) { a.openColorStudio(CapCutColorTab.Adjust) },
+            )
+        } else {
+            add(Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) { a.catalogue(Shelf.Effects, true) })
         }
-        add(Tool(ConcatIcons.Sliders, stringResource(R.string.common_adjust)) { a.catalogue(Shelf.Effects, true) })
         if (visual && !isOverlay) add(spliceTool)
         if (selected.kind != ClipKind.Audio) add(Tool(ConcatIcons.Eye, stringResource(R.string.common_opacity), active = panel == Panel.Opacity, onClick = open(Panel.Opacity)))
         if (picture) add(Tool(ConcatIcons.FlipH, stringResource(R.string.motion_flip), active = selected.flipH, onClick = m::flip))

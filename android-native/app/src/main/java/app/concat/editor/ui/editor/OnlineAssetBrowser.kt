@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -242,10 +246,8 @@ fun OnlineAssetBrowserPanel(
 
     Column(
         Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
+            .fillMaxSize()
             .background(ConcatColors.panel)
-            .border(1.dp, ConcatColors.line, RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
             .imePadding()
             .navigationBarsPadding(),
     ) {
@@ -253,7 +255,7 @@ fun OnlineAssetBrowserPanel(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.md, vertical = 10.dp),
+                .padding(horizontal = Spacing.md, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -345,9 +347,9 @@ fun OnlineAssetBrowserPanel(
 
         Column(
             Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .heightIn(max = 470.dp)
-                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // ── Provider Switcher Chips per Category ──
@@ -505,24 +507,43 @@ fun OnlineAssetBrowserPanel(
                 }
             }
 
-            // ── Results List ──
+            // ── Results Area (fills remaining expandable height smoothly without scroll conflict) ──
             if (loading) {
-                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ConcatColors.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
                 }
             } else if (result.items.isEmpty()) {
-                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
                         stringResource(R.string.online_emptyResults),
                         style = ConcatType.caption,
                         color = ConcatColors.fgDim,
                     )
                 }
+            } else if (category == OnlineCategory.GreenScreen || category == OnlineCategory.GifSticker) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 10.dp),
+                ) {
+                    gridItems(result.items, key = { it.id }) { item ->
+                        val cached = OnlineAssetCache.isCached(projectPath, item)
+                        OnlineVisualCard(
+                            item = item,
+                            cached = cached,
+                            busyDownload = downloadingId != null,
+                            onAdd = { startDownloadAndAdd(item, applyGreenScreen = false) },
+                            onAddGreenScreenKey = { startDownloadAndAdd(item, applyGreenScreen = true) },
+                        )
+                    }
+                }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(bottom = 6.dp),
+                    contentPadding = PaddingValues(bottom = 10.dp),
                 ) {
                     items(result.items, key = { it.id }) { item ->
                         val cached = OnlineAssetCache.isCached(projectPath, item)
@@ -688,7 +709,116 @@ private fun OnlineAssetRow(
 }
 
 @Composable
-private fun RemoteThumbBox(url: String?, fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun OnlineVisualCard(
+    item: OnlineAssetItem,
+    cached: Boolean,
+    busyDownload: Boolean,
+    onAdd: () -> Unit,
+    onAddGreenScreenKey: () -> Unit,
+) {
+    val durText = formatAssetDuration(item.durationSec)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radii.md))
+            .background(ConcatColors.raised)
+            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+            .clickable(enabled = !busyDownload, onClick = onAdd)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(Radii.sm))
+                .background(if (item.category == OnlineCategory.GreenScreen) Color(0xFF0E2A1A) else ConcatColors.well),
+            contentAlignment = Alignment.Center,
+        ) {
+            RemoteThumbBox(
+                url = item.thumbnailUrl,
+                fallbackIcon = if (item.category == OnlineCategory.GreenScreen) ConcatIcons.Film else ConcatIcons.Sticker,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Top-right quick "+" button
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(ConcatColors.accent)
+                    .clickable(enabled = !busyDownload, onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ConcatIcons.Plus,
+                    contentDescription = stringResource(R.string.online_addToTimeline),
+                    tint = ConcatColors.onAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            // Bottom-left format/duration pill
+            Row(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    buildString {
+                        append(item.fileExtension.uppercase())
+                        if (durText != null) append(" · $durText")
+                        if (cached) append(" · ✓")
+                    },
+                    style = ConcatType.badge.copy(fontSize = 9.sp),
+                    color = Color.White,
+                )
+            }
+        }
+        Text(
+            item.title,
+            style = ConcatType.caption,
+            color = ConcatColors.fg,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.category == OnlineCategory.GreenScreen) {
+            Text(
+                stringResource(R.string.online_removeGreenScreen),
+                style = ConcatType.badge,
+                color = ConcatColors.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(ConcatColors.accentSoft)
+                    .clickable(enabled = !busyDownload, onClick = onAddGreenScreenKey)
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+            )
+        } else {
+            Text(
+                item.author,
+                style = ConcatType.caption.copy(fontSize = 10.sp),
+                color = ConcatColors.fgMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteThumbBox(
+    url: String?,
+    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier.size(46.dp),
+) {
     var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(url) {
         if (url.isNullOrBlank()) return@LaunchedEffect
@@ -714,8 +844,7 @@ private fun RemoteThumbBox(url: String?, fallbackIcon: androidx.compose.ui.graph
         }
     }
     Box(
-        Modifier
-            .size(46.dp)
+        modifier
             .clip(RoundedCornerShape(Radii.sm))
             .background(ConcatColors.well)
             .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.sm)),
@@ -725,7 +854,7 @@ private fun RemoteThumbBox(url: String?, fallbackIcon: androidx.compose.ui.graph
         if (img != null) {
             Image(img.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            Icon(fallbackIcon, contentDescription = null, tint = ConcatColors.fgDim, modifier = Modifier.size(20.dp))
+            Icon(fallbackIcon, contentDescription = null, tint = ConcatColors.fgDim, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -759,12 +888,12 @@ private fun OnlineSourceSettingsDialog(
                     style = ConcatType.caption,
                     color = ConcatColors.fgMuted,
                 )
+                KeyField(stringResource(R.string.online_customJsonLabel), customUrl) { customUrl = it }
                 KeyField("Freesound API Key", freesound) { freesound = it }
                 KeyField("Pixabay API Key", pixabay) { pixabay = it }
                 KeyField("Pexels API Key", pexels) { pexels = it }
                 KeyField("GIPHY API Key", giphy) { giphy = it }
                 KeyField("Tenor API Key", tenor) { tenor = it }
-                KeyField(stringResource(R.string.online_customJsonLabel), customUrl) { customUrl = it }
             }
         },
         confirmButton = {

@@ -1690,6 +1690,8 @@ fun PackagePanel(
                     }
                 },
                 gridMaxHeight = 250.dp,
+                fillHeight = true,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 intensitySlot = if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
                     { LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor) }
                 } else null,
@@ -1740,6 +1742,204 @@ fun PackagePanel(
                 LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor)
             }
         }
+    }
+}
+
+/**
+ * Full-height live-thumbnail CapCut Filter tab embedded directly inside the unified
+ * Color Studio / Sesuaikan sheet so switching between `Preset | Filter | Sesuaikan | Kualitas video`
+ * is seamless and expands smoothly when dragged upward.
+ */
+@Composable
+fun EmbeddedFilterTab(
+    catalogue: CatalogueViewModel,
+    editor: EditorViewModel,
+    onMore: () -> Unit,
+    onPickLut: () -> Unit,
+) {
+    val state by catalogue.ui.collectAsStateWithLifecycle()
+    val editorUi by editor.ui.collectAsStateWithLifecycle()
+    val clip = editorUi.view?.clip(editorUi.selected)
+    val kinds = Shelf.Filters.kinds(clip)
+    LaunchedEffect(Unit) { catalogue.load() }
+    val offered = state.packages.filter { it.kind in kinds }
+    val shelfIds = remember(offered) { offered.map { it.id }.toSet() }
+    val isOverlayClip = clip?.kind == ClipKind.Layer || clip?.kind == ClipKind.SoundLayer
+    var overlayMode by remember { mutableStateOf(false) }
+    var forceNewOverlay by remember(clip?.id) { mutableStateOf(false) }
+    val effectiveOverlay = isOverlayClip || overlayMode || forceNewOverlay
+
+    val links = clip?.let { c ->
+        buildList {
+            c.videoEffects.forEachIndexed { i, link ->
+                val kind = catalogue.find(link.id)?.kind
+                if (kind in kinds) add(Triple("videoEffects", i, link))
+            }
+        }
+    }.orEmpty()
+    val applied = links.map { it.third.id }.toSet()
+    var focusedKey by remember(clip?.id) { mutableStateOf<String?>(null) }
+    val activeLink = links.firstOrNull { "${it.first}:${it.second}:${it.third.id}" == focusedKey }
+        ?: links.lastOrNull()
+    val videoLinks = links.filter { it.first == "videoEffects" }
+    val canPromoteOverlay = clip != null && !isOverlayClip && videoLinks.isNotEmpty()
+    val pkg = activeLink?.let { catalogue.find(it.third.id) }
+    val intensityLabel = stringResource(R.string.studio_intensity)
+    val knob = pkg?.params?.firstOrNull { it.key == pkg.intensity }
+        ?: pkg?.params?.firstOrNull { it.type == "float" || it.type == "int" }
+        ?: pkg?.takeIf { it.kind == "filter" }?.let {
+            ParamInfo("intensity", intensityLabel, "float", 0.0, 100.0, 100.0, 1.0, "%", emptyList(), emptyList())
+        }
+
+    Column(
+        Modifier.fillMaxSize().padding(top = Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!isOverlayClip) {
+                ChoiceChip(
+                    stringResource(R.string.phoneCatalogue_targetClip),
+                    selected = !overlayMode && !forceNewOverlay,
+                    onClick = {
+                        overlayMode = false
+                        forceNewOverlay = false
+                    },
+                )
+                ChoiceChip(
+                    stringResource(R.string.phoneCatalogue_targetOverlay),
+                    selected = overlayMode || forceNewOverlay,
+                    onClick = { overlayMode = true },
+                )
+            } else {
+                ChoiceChip(
+                    stringResource(R.string.phoneCatalogue_targetOverlay),
+                    selected = !forceNewOverlay,
+                    onClick = { forceNewOverlay = false },
+                )
+                ChoiceChip(
+                    stringResource(R.string.phoneCatalogue_newOverlay),
+                    selected = forceNewOverlay,
+                    onClick = { forceNewOverlay = !forceNewOverlay },
+                )
+            }
+            if (canPromoteOverlay && clip != null) {
+                val clipId = clip.id
+                val overlayName = videoLinks.joinToString(" + ") { (_, _, l) -> catalogue.find(l.id)?.name ?: l.id }
+                GhostButton(
+                    stringResource(R.string.phoneCatalogue_toOverlay),
+                    onClick = {
+                        editor.promoteLinksToOverlay(
+                            sourceClipId = clipId,
+                            links = videoLinks.map { it.third },
+                            sourceIndices = videoLinks.map { it.first to it.second },
+                            name = overlayName,
+                        )
+                        overlayMode = true
+                    },
+                    height = 30.dp,
+                )
+            }
+            GhostButton(
+                stringResource(R.string.colorStudio_pickLut),
+                onClick = onPickLut,
+                height = 30.dp,
+            )
+            GhostButton(
+                stringResource(R.string.common_all),
+                onClick = onMore,
+                icon = ConcatIcons.Search,
+                height = 30.dp,
+            )
+        }
+
+        if (clip != null && links.isNotEmpty()) {
+            val clipId = clip.id
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((field, idx, link) in links) {
+                    val key = "$field:$idx:${link.id}"
+                    val selected = activeLink != null && activeLink.first == field && activeLink.second == idx
+                    val label = catalogue.find(link.id)?.name ?: link.id
+                    Row(
+                        Modifier.height(26.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (selected) ConcatColors.accentSoft else ConcatColors.raised)
+                            .border(1.dp, if (selected) ConcatColors.accent else ConcatColors.line, RoundedCornerShape(13.dp))
+                            .clickable { focusedKey = key }
+                            .padding(start = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            label,
+                            style = ConcatType.caption,
+                            color = if (selected) ConcatColors.accent else ConcatColors.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        androidx.compose.material3.Icon(
+                            imageVector = ConcatIcons.Close,
+                            contentDescription = null,
+                            tint = if (selected) ConcatColors.accent else ConcatColors.fgMuted,
+                            modifier = Modifier.size(13.dp).clickable { editor.removeLink(clipId, field, idx) },
+                        )
+                    }
+                }
+            }
+        }
+
+        when {
+            !state.loaded -> PanelLabel(stringResource(R.string.phoneCommon_loading), Modifier.padding(horizontal = Spacing.lg))
+            state.error != null -> PanelLabel(state.error ?: "", Modifier.padding(horizontal = Spacing.lg))
+        }
+
+        CapCutFilterGrid(
+            packages = offered,
+            view = editorUi.view,
+            selectedClip = clip,
+            position = editorUi.position,
+            appliedIds = applied,
+            focusedFilterId = activeLink?.third?.id,
+            enabled = clip != null || effectiveOverlay,
+            hasActiveLinks = links.isNotEmpty(),
+            showApplyAll = true,
+            onApplyAll = {
+                if (videoLinks.isNotEmpty()) {
+                    editor.applyShelfToAllClips(shelfIds, videoLinks.map { it.third }, "videoEffects")
+                }
+            },
+            onClearAll = {
+                clip?.let { c -> editor.removeLinks(c.id, links.map { it.first to it.second }) }
+            },
+            onPickFilter = { picked ->
+                val existingEntry = links.firstOrNull { it.third.id == picked.id }
+                when {
+                    forceNewOverlay -> {
+                        forceNewOverlay = false
+                        editor.addFilterOverlay(picked.kind, picked.id, picked.name, fullTimeline = false)
+                    }
+                    existingEntry != null -> {
+                        focusedKey = "${existingEntry.first}:${existingEntry.second}:${existingEntry.third.id}"
+                    }
+                    else -> {
+                        focusedKey = null
+                        editor.applyPackage(picked.kind, picked.id, picked.name, asOverlay = effectiveOverlay)
+                    }
+                }
+            },
+            fillHeight = true,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            intensitySlot = if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
+                { LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor) }
+            } else null,
+        )
     }
 }
 

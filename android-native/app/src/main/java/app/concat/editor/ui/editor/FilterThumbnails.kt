@@ -500,6 +500,7 @@ fun CapCutFilterGrid(
     onPickFilter: (PackageInfo) -> Unit,
     modifier: Modifier = Modifier,
     gridMaxHeight: Dp = 260.dp,
+    fillHeight: Boolean = false,
     showCategoryBar: Boolean = true,
     intensitySlot: (@Composable () -> Unit)? = null,
 ) {
@@ -598,9 +599,11 @@ fun CapCutFilterGrid(
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 164.dp, max = gridMaxHeight),
+            modifier = if (fillHeight) {
+                Modifier.fillMaxWidth().weight(1f)
+            } else {
+                Modifier.fillMaxWidth().heightIn(min = 164.dp, max = gridMaxHeight)
+            },
             contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

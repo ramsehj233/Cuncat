@@ -703,7 +703,7 @@
   "online.searchAction": "Search",
   "online.searchGreenScreenHint": "Search overlays (auto-adds \"green screen\")…",
   "online.searchHint": "Search online assets…",
-  "online.settingsHint": "Enter free API keys for web sources or paste your own custom JSON catalog URL.",
+  "online.settingsHint": "Optional — without API keys you can still use built-in catalogs, MyInstants, Mixkit, Tenor, and NCS. You can also paste your own Custom JSON catalog URL.",
   "online.settingsTitle": "Online Source Settings",
   "online.setupKey": "Set Key",
   "online.sourceLabel": "Source:",

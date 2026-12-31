@@ -39,6 +39,7 @@ data class OnlineAssetItem(
     val mediaKind: OnlineMediaKind,
     val providerName: String,
     val attributionText: String? = null,
+    val tags: String = "",
 )
 
 /** Search response returned by any [OnlineAssetProvider]. */
@@ -48,7 +49,7 @@ data class OnlineSearchResult(
     val missingKeyProvider: String? = null,
 )
 
-/** User-configured API keys and optional custom catalog JSON URL. */
+/** User-configured optional API keys and custom catalog JSON URL. */
 data class OnlineSourceConfig(
     val freesoundKey: String = "",
     val pixabayKey: String = "",
@@ -58,7 +59,7 @@ data class OnlineSourceConfig(
     val customCatalogUrl: String = "",
 )
 
-/** Persists online provider API keys and custom JSON catalog URL cleanly in SharedPreferences. */
+/** Persists optional online provider API keys and custom JSON catalog URL cleanly in SharedPreferences. */
 object OnlineSourcePrefs {
     private const val PREFS = "cuncat_online_sources"
     private const val K_FREESOUND = "freesound_key"
@@ -194,6 +195,145 @@ internal object OnlineHttp {
         .trim()
 }
 
+// ── Built-in Zero-API-Key Verified Royalty-Free Catalogs (Always Ready Out-of-the-Box) ───────────
+
+private object BuiltInOnlineCatalogs {
+    private fun ncsCredit(artist: String, title: String): String =
+        "Track: $artist - $title [NCS Release]\nMusic provided by NoCopyrightSounds.\nFree Download / Stream: https://ncs.io/"
+
+    val sfx: List<OnlineAssetItem> = listOf(
+        sfxItem("bi_sfx_whoosh1", "Fast Cinema Whoosh", "Mixkit", 1.5, "https://assets.mixkit.co/active_storage/sfx/1489/1489-preview.mp3", "whoosh transition swish fast"),
+        sfxItem("bi_sfx_whoosh2", "Air Swish Transition", "Mixkit", 1.8, "https://assets.mixkit.co/active_storage/sfx/1490/1490-preview.mp3", "whoosh transition wind swish"),
+        sfxItem("bi_sfx_whoosh3", "Deep Trailer Whoosh", "Mixkit", 2.2, "https://assets.mixkit.co/active_storage/sfx/1491/1491-preview.mp3", "whoosh cinematic trailer deep"),
+        sfxItem("bi_sfx_whoosh4", "Cinematic Epic Whoosh", "Mixkit", 2.4, "https://assets.mixkit.co/active_storage/sfx/1492/1492-preview.mp3", "whoosh cinematic epic riser"),
+        sfxItem("bi_sfx_click1", "Modern UI Click", "Mixkit", 0.5, "https://assets.mixkit.co/active_storage/sfx/1133/1133-preview.mp3", "click button ui tap"),
+        sfxItem("bi_sfx_click2", "Crisp Camera Click", "Mixkit", 0.8, "https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3", "click snap tap notification"),
+        sfxItem("bi_sfx_pop1", "Bubble Pop", "Mixkit", 0.6, "https://assets.mixkit.co/active_storage/sfx/2358/2358-preview.mp3", "pop bubble notification cartoon"),
+        sfxItem("bi_sfx_riser1", "Cinematic Tension Riser", "Mixkit", 4.0, "https://assets.mixkit.co/active_storage/sfx/790/790-preview.mp3", "riser build tension drop"),
+        sfxItem("bi_sfx_hit1", "Epic Impact Hit", "Mixkit", 2.0, "https://assets.mixkit.co/active_storage/sfx/788/788-preview.mp3", "hit impact boom punch bass"),
+        sfxItem("bi_sfx_comedy1", "Funny Meme Boing", "Mixkit", 1.2, "https://assets.mixkit.co/active_storage/sfx/616/616-preview.mp3", "meme funny comedy cartoon bruh"),
+        sfxItem("bi_sfx_amb1", "Light Rain Ambience", "Mixkit", 10.0, "https://assets.mixkit.co/active_storage/sfx/2393/2393-preview.mp3", "ambience rain weather chill nature"),
+        sfxItem("bi_sfx_whoosh5", "Short Whip Whoosh", "Mixkit", 1.0, "https://assets.mixkit.co/active_storage/sfx/1714/1714-preview.mp3", "whoosh whip fast hit"),
+    )
+
+    val greenScreen: List<OnlineAssetItem> = listOf(
+        gsItem("bi_gs_sub1", "Subscribe & Bell Animation", "Mixkit", 6.0, "https://assets.mixkit.co/videos/15911/15911-720.mp4", "https://assets.mixkit.co/videos/15911/15911-thumb-360-0.jpg", "subscribe youtube button bell green screen"),
+        gsItem("bi_gs_screen1", "Green Screen Studio Backdrop", "Mixkit", 10.0, "https://assets.mixkit.co/videos/28293/28293-360.mp4", "https://assets.mixkit.co/videos/28293/28293-thumb-360-0.jpg", "green screen chroma overlay template"),
+        gsItem("bi_gs_screen2", "Green Screen Action Overlay", "Mixkit", 9.0, "https://assets.mixkit.co/videos/28292/28292-360.mp4", "https://assets.mixkit.co/videos/28292/28292-thumb-360-0.jpg", "green screen chroma meme cartoon"),
+        gsItem("bi_gs_exp1", "Cinematic Explosion Blast", "Mixkit", 5.0, "https://assets.mixkit.co/videos/48288/48288-720.mp4", "https://assets.mixkit.co/videos/48288/48288-thumb-360-2.jpg", "ledakan explosion blast boom transition green screen"),
+        gsItem("bi_gs_fire1", "Blazing Fire & Smoke Overlay", "Mixkit", 8.0, "https://assets.mixkit.co/videos/45676/45676-720.mp4", "https://assets.mixkit.co/videos/45676/45676-thumb-360-0.jpg", "api asap fire smoke flame green screen"),
+        gsItem("bi_gs_fire2", "Glowing Embers & Flames", "Mixkit", 7.0, "https://assets.mixkit.co/videos/52284/52284-360.mp4", "https://assets.mixkit.co/videos/52284/52284-thumb-360-0.jpg", "api asap fire spark flame green screen"),
+        gsItem("bi_gs_part1", "Magic Sparkling Particles", "Mixkit", 10.0, "https://assets.mixkit.co/videos/47285/47285-720.mp4", "https://assets.mixkit.co/videos/47285/47285-thumb-360-0.jpg", "partikel particles sparkle bokeh magic green screen"),
+        gsItem("bi_gs_trans1", "Dynamic Light Sweep Transition", "Mixkit", 4.0, "https://assets.mixkit.co/videos/487/487-360.mp4", "https://assets.mixkit.co/videos/487/487-thumb-360-3.jpg", "transisi transition wipe flash green screen"),
+        gsItem("bi_gs_green3", "Green Screen Presenter Loop", "Mixkit", 10.0, "https://assets.mixkit.co/videos/45488/45488-720.mp4", "https://assets.mixkit.co/videos/45488/45488-thumb-360-0.jpg", "green screen kartun meme presenter chroma"),
+    )
+
+    val gifs: List<OnlineAssetItem> = listOf(
+        gifItem("bi_gif_clap", "Cat Clapping Reaction", "Tenor", "https://media.tenor.com/3Dp_CACW64oAAAPo/cat-clapping-ai-cat-clapping.mp4", "https://media.tenor.com/3Dp_CACW64oAAAAM/cat-clapping-ai-cat-clapping.gif", "trending lucu funny reaksi reaction cat clap"),
+        gifItem("bi_gif_rock", "Live Reaction Shock", "Tenor", "https://media.tenor.com/tGjpcymf7msAAAPo/live-reaction-rock.mp4", "https://media.tenor.com/tGjpcymf7msAAAAM/live-reaction-rock.gif", "trending reaksi reaction meme shock"),
+        gifItem("bi_gif_woody", "Funny Meme Laugh", "Tenor", "https://media.tenor.com/nsQ57a43PG0AAAP1/funny-memes-woody.mp4", "https://media.tenor.com/nsQ57a43PG0AAAAM/funny-memes-woody.gif", "lucu funny meme reaction trending"),
+        gifItem("bi_gif_coco", "Funny Dance Vibe", "Tenor", "https://media.tenor.com/FKFE9PbIRi8AAAP1/coco.mp4", "https://media.tenor.com/FKFE9PbIRi8AAAAM/coco.gif", "lucu funny trending dance vibe"),
+        gifItem("bi_gif_lips", "Silly Reaction Face", "Tenor", "https://media.tenor.com/WL-9DstYqm8AAAP1/funny-lips-silly.mp4", "https://media.tenor.com/WL-9DstYqm8AAAAM/funny-lips-silly.gif", "reaksi reaction lucu funny"),
+        gifItem("bi_gif_sparkle", "Sparkle Glitters Effect", "Tenor", "https://media.tenor.com/wOAN1G80MCIAAAPo/sparkle-glitters.mp4", "https://media.tenor.com/wOAN1G80MCIAAAAM/sparkle-glitters.gif", "efek effect sparkle glitter sticker panah teks"),
+        gifItem("bi_gif_arrow", "Animated Pointer Sticker", "Tenor", "https://media.tenor.com/Q_Bn1uA_1gAAAAPo/holy-ball.mp4", null, "panah teks arrow text sticker efek"),
+        gifItem("bi_gif_sub", "Subscribe Pop Animation", "Tenor", "https://media.tenor.com/k8z1O5245I8AAAPo/gif-hello-neighbour.mp4", "https://media.tenor.com/k8z1O5245I8AAAAM/gif-hello-neighbour.gif", "panah teks subscribe trending sticker"),
+    )
+
+    val ncsMusic: List<OnlineAssetItem> = listOf(
+        ncsItem("bi_ncs_1", "Got My Heart On Sale", "sensacya", 176.0, "https://audio.ncs.io/gotmyheartonsale/original-8564db89.mp3", "https://audio.ncs.io/gotmyheartonsale/cover-325-3f9dd032.jpg", "electronic house phonk dark energetic"),
+        ncsItem("bi_ncs_2", "Bad Decisions Create The Best Stories", "aak3", 192.0, "https://audio.ncs.io/baddecisionscreatethebeststories/original-04ee6c37.mp3", "https://audio.ncs.io/baddecisionscreatethebeststories/cover-325-00709d64.jpg", "chill lo-fi dreamy electronic jungle"),
+        ncsItem("bi_ncs_3", "Run It Back", "August Kind, Hanne B", 184.0, "https://audio.ncs.io/runitback/original-99f91355.mp3", "https://audio.ncs.io/runitback/cover-325-ceeeca4c.jpg", "energetic gaming electronic trance"),
+        ncsItem("bi_ncs_4", "As U Are", "Whos Fault", 168.0, "https://audio.ncs.io/asuare/original-bb5b954e.mp3", "https://audio.ncs.io/asuare/cover-325-ac09cb6d.jpg", "phonk dark garage electronic"),
+        ncsItem("bi_ncs_5", "Liar", "SAY3AM, CXSMPX", 174.0, "https://audio.ncs.io/liar/original-d4bb013a.mp3", "https://audio.ncs.io/liar/cover-325-8905a6bf.jpg", "house electro electronic chill"),
+        ncsItem("bi_ncs_6", "GIVE ME A SIGN", "tonytonychopper999", 186.0, "https://audio.ncs.io/givemeasign/original-431aec10.mp3", "https://audio.ncs.io/givemeasign/cover-325-37d412ca.jpg", "energetic gaming electronic epic"),
+        ncsItem("bi_ncs_7", "The Fall", "ROY KNOX, Ellen Louise", 214.0, "https://audio.ncs.io/thefall/original-2716e380.mp3", "https://audio.ncs.io/thefall/cover-325-18d5567f.jpg", "gaming energetic electronic dubstep"),
+        ncsItem("bi_ncs_8", "Six Stars", "Amilo", 180.0, "https://audio.ncs.io/sixstars/original-915d714a.mp3", "https://audio.ncs.io/sixstars/cover-325-b9f6c14c.jpg", "electronic chill synthpop"),
+        ncsItem("bi_ncs_9", "Why Couldn't You Stay", "vinter", 195.0, "https://audio.ncs.io/whycouldntyoustay/original-062904e8.mp3", "https://audio.ncs.io/whycouldntyoustay/cover-325-59d2f288.jpg", "house chill electronic dreamy"),
+        ncsItem("bi_ncs_10", "Burn", "Diamond Eyes", 218.0, "https://audio.ncs.io/burn/original-4a4588ab.mp3", "https://audio.ncs.io/burn/cover-325-5fa0f995.jpg", "gaming energetic phonk drum bass"),
+        ncsItem("bi_ncs_11", "Wasting Days", "c8o", 172.0, "https://audio.ncs.io/wastingdays/original-7fbafea7.mp3", "https://audio.ncs.io/wastingdays/cover-325-64aeac06.jpg", "phonk wave dark electronic"),
+        ncsItem("bi_ncs_12", "UNDERGROUND", "Julian", 190.0, "https://audio.ncs.io/underground/original-fc348b95.mp3", "https://audio.ncs.io/underground/cover-325-28c7c0bc.jpg", "house chill melodic electronic"),
+        ncsItem("bi_ncs_13", "Control", "CXSMPX", 165.0, "https://audio.ncs.io/controlcxsmpx/original-40b1be45.mp3", "https://audio.ncs.io/controlcxsmpx/cover-325-12501e1b.jpg", "lo-fi lofi chill house dreamy"),
+        ncsItem("bi_ncs_14", "Heaven's Gate", "Whos Fault", 178.0, "https://audio.ncs.io/heavensgatewhosfault/original-df28e4e2.mp3", "https://audio.ncs.io/heavensgatewhosfault/cover-325-ffad4bcd.jpg", "energetic gaming electronic garage"),
+    )
+
+    fun filterBuiltIn(list: List<OnlineAssetItem>, query: String): List<OnlineAssetItem> {
+        val tokens = query.trim().lowercase()
+            .replace("green screen", "")
+            .split(Regex("[\\s,/&-]+"))
+            .filter { it.length >= 2 && it != "trending" }
+        if (tokens.isEmpty()) return list
+        val matched = list.filter { item ->
+            val hay = "${item.title} ${item.author} ${item.tags}".lowercase()
+            tokens.any { it in hay }
+        }
+        return if (matched.isNotEmpty()) matched else list
+    }
+
+    private fun sfxItem(id: String, title: String, author: String, dur: Double, url: String, tags: String) =
+        OnlineAssetItem(
+            id = id,
+            title = title,
+            author = author,
+            durationSec = dur,
+            previewUrl = url,
+            downloadUrl = url,
+            fileExtension = "mp3",
+            category = OnlineCategory.Sfx,
+            mediaKind = OnlineMediaKind.Audio,
+            providerName = "Katalog Bawaan",
+            tags = tags,
+        )
+
+    private fun gsItem(id: String, title: String, author: String, dur: Double, url: String, thumb: String?, tags: String) =
+        OnlineAssetItem(
+            id = id,
+            title = title,
+            author = author,
+            durationSec = dur,
+            previewUrl = url,
+            downloadUrl = url,
+            thumbnailUrl = thumb,
+            fileExtension = "mp4",
+            category = OnlineCategory.GreenScreen,
+            mediaKind = OnlineMediaKind.VideoOverlay,
+            providerName = "Katalog Bawaan",
+            tags = tags,
+        )
+
+    private fun gifItem(id: String, title: String, author: String, url: String, thumb: String?, tags: String) =
+        OnlineAssetItem(
+            id = id,
+            title = title,
+            author = author,
+            durationSec = null,
+            previewUrl = url,
+            downloadUrl = url,
+            thumbnailUrl = thumb,
+            fileExtension = "mp4",
+            category = OnlineCategory.GifSticker,
+            mediaKind = OnlineMediaKind.AnimatedOverlay,
+            providerName = "Katalog Bawaan",
+            tags = tags,
+        )
+
+    private fun ncsItem(id: String, title: String, author: String, dur: Double, url: String, thumb: String?, tags: String) =
+        OnlineAssetItem(
+            id = id,
+            title = title,
+            author = author,
+            durationSec = dur,
+            previewUrl = url,
+            downloadUrl = url,
+            thumbnailUrl = thumb,
+            fileExtension = "mp3",
+            category = OnlineCategory.NcsMusic,
+            mediaKind = OnlineMediaKind.Audio,
+            providerName = "NCS",
+            attributionText = ncsCredit(author, title),
+            tags = tags,
+        )
+}
+
 // ── 1. Sound Effect (SFX) Providers ───────────────────────────────────────────────────────────────
 
 private object FreesoundSfxProvider : OnlineAssetProvider {
@@ -203,10 +343,12 @@ private object FreesoundSfxProvider : OnlineAssetProvider {
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         if (config.freesoundKey.isBlank()) {
-            val fallback = CustomCatalogProvider(OnlineCategory.Sfx).search(query, subTab, config)
-            return fallback.copy(
-                missingKeyProvider = displayName,
-                notice = "Masukkan API Key Freesound di ikon Pengaturan (⚙) untuk mencari ribuan SFX, atau gunakan MyInstants / Katalog Kustom.",
+            // Works immediately without API Key: try MyInstants live search + built-in SFX catalog.
+            val live = MyInstantsProvider.search(query, subTab, config)
+            val items = if (live.items.isNotEmpty()) live.items else BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, query)
+            return OnlineSearchResult(
+                items = items,
+                notice = "Tanpa Freesound API Key — menampilkan hasil langsung dari MyInstants & Katalog Bawaan (API Key opsional di ⚙).",
             )
         }
         val q = query.trim().ifBlank { "whoosh" }
@@ -239,11 +381,15 @@ private object FreesoundSfxProvider : OnlineAssetProvider {
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
+            if (items.isEmpty()) {
+                OnlineSearchResult(items = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, q))
+            } else {
+                OnlineSearchResult(items = items)
+            }
+        }.getOrElse {
             OnlineSearchResult(
-                items = emptyList(),
-                notice = "Freesound tidak dapat diakses (${err.message ?: "error jaringan"}). Periksa API Key atau coba MyInstants.",
+                items = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, q),
+                notice = "Freesound sedang tidak terjangkau — menampilkan Katalog SFX Bawaan.",
             )
         }
     }
@@ -286,16 +432,16 @@ private object MyInstantsProvider : OnlineAssetProvider {
             val parsed = parseMyInstantsHtml(html)
             if (parsed.isEmpty()) {
                 OnlineSearchResult(
-                    items = emptyList(),
-                    notice = "Tidak ada tombol suara ditemukan di MyInstants untuk \"$q\". Coba kata kunci lain (Meme, Vine Boom, Bruh) atau ganti sumber.",
+                    items = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, q),
+                    notice = "Menampilkan Katalog SFX Bawaan (tidak ditemukan hasil MyInstants untuk \"$q\").",
                 )
             } else {
                 OnlineSearchResult(items = parsed)
             }
-        }.getOrElse { err ->
+        }.getOrElse {
             OnlineSearchResult(
-                items = emptyList(),
-                notice = "MyInstants sedang tidak terjangkau (${err.message ?: "koneksi terputus"}). Coba lagi atau beralih ke Mixkit / Katalog Kustom.",
+                items = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, q),
+                notice = "MyInstants sedang sibuk — menampilkan Katalog SFX Bawaan.",
             )
         }
     }
@@ -321,7 +467,6 @@ private object MyInstantsProvider : OnlineAssetProvider {
                 .ifBlank { "MyInstants SFX" }
         }
 
-        // Primary extraction: pair play('...mp3') with its sibling <a class="instant-link">Title</a>
         for (m in PLAY_LINK_PAIR.findAll(html)) {
             val fullUrl = normalizeUrl(m.groupValues[1])
             if (!seen.add(fullUrl)) continue
@@ -342,7 +487,6 @@ private object MyInstantsProvider : OnlineAssetProvider {
             if (out.size >= 30) return out
         }
 
-        // Fallback extraction if MyInstants changes link CSS class names
         if (out.isEmpty()) {
             val matches = INSTANT_BLOCK.findAll(html).map { it.groupValues[1] }.ifEmpty {
                 ANY_MP3_PLAY.findAll(html).map { it.groupValues[1] }
@@ -377,7 +521,7 @@ private object MixkitSfxProvider : OnlineAssetProvider {
     override val category = OnlineCategory.Sfx
 
     private val MIXKIT_AUDIO = Regex(
-        """https://assets\.mixkit\.co/active_storage/sfx/\d+/[^"'\\s]+\.(?:wav|mp3)""",
+        """https://assets\.mixkit\.co/active_storage/sfx/\d+/[^"'\s]+\.(?:wav|mp3)""",
         RegexOption.IGNORE_CASE,
     )
     private val MIXKIT_ITEM_TITLE = Regex(
@@ -388,7 +532,7 @@ private object MixkitSfxProvider : OnlineAssetProvider {
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         val slug = query.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
         val url = if (slug.isEmpty()) {
-            "https://mixkit.co/free-sound-effects/"
+            "https://mixkit.co/free-sound-effects/whoosh/"
         } else {
             "https://mixkit.co/free-sound-effects/$slug/"
         }
@@ -420,11 +564,10 @@ private object MixkitSfxProvider : OnlineAssetProvider {
                     val audioUrl = m.value
                     if (!seen.add(audioUrl)) continue
                     val ext = if (audioUrl.endsWith(".mp3", ignoreCase = true)) "mp3" else "wav"
-                    val base = audioUrl.substringAfterLast('/').substringBeforeLast('.')
-                        .replace('-', ' ').replaceFirstChar { it.uppercase() }
+                    val labelPrefix = slug.replace('-', ' ').replaceFirstChar { it.uppercase() }.ifBlank { "Mixkit SFX" }
                     items += OnlineAssetItem(
                         id = "mk_${items.size}_${audioUrl.hashCode()}",
-                        title = base.ifBlank { "Mixkit SFX ${items.size + 1}" },
+                        title = "$labelPrefix #${items.size + 1}",
                         author = "Mixkit",
                         durationSec = null,
                         previewUrl = audioUrl,
@@ -438,18 +581,16 @@ private object MixkitSfxProvider : OnlineAssetProvider {
                 }
             }
             if (items.isEmpty()) {
-                OnlineSearchResult(
-                    items = emptyList(),
-                    notice = "Tidak ada hasil Mixkit untuk \"$query\". Coba MyInstants atau Freesound.",
-                )
+                val mi = MyInstantsProvider.search(query, subTab, config)
+                val fallback = if (mi.items.isNotEmpty()) mi.items else BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, query)
+                OnlineSearchResult(items = fallback)
             } else {
                 OnlineSearchResult(items = items)
             }
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "Mixkit tidak dapat diakses (${err.message ?: "error jaringan"}). Coba MyInstants atau Katalog Kustom.",
-            )
+        }.getOrElse {
+            val mi = MyInstantsProvider.search(query, subTab, config)
+            val fallback = if (mi.items.isNotEmpty()) mi.items else BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, query)
+            OnlineSearchResult(items = fallback)
         }
     }
 }
@@ -460,14 +601,15 @@ private object PixabaySfxProvider : OnlineAssetProvider {
     override val category = OnlineCategory.Sfx
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
-        val fallback = CustomCatalogProvider(OnlineCategory.Sfx).search(query, subTab, config)
-        return fallback.copy(
-            missingKeyProvider = if (config.pixabayKey.isBlank()) displayName else null,
-            notice = if (config.pixabayKey.isBlank()) {
-                "API publik Pixabay hanya mencakup Video & Gambar. Masukkan URL Katalog JSON Kustom di Pengaturan (⚙) atau gunakan MyInstants / Freesound untuk SFX."
-            } else {
-                "Endpoint SFX Pixabay tidak dibuka di API publik. Menampilkan hasil dari Katalog Kustom — coba MyInstants / Freesound."
-            },
+        if (config.customCatalogUrl.isNotBlank()) {
+            val custom = CustomCatalogProvider(OnlineCategory.Sfx).search(query, subTab, config)
+            if (custom.items.isNotEmpty()) return custom
+        }
+        val mixkit = MixkitSfxProvider.search(query, subTab, config)
+        val items = if (mixkit.items.isNotEmpty()) mixkit.items else BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, query)
+        return OnlineSearchResult(
+            items = items,
+            notice = "Menampilkan katalog SFX bebas royalti (Mixkit & Katalog Bawaan — langsung pakai tanpa API Key).",
         )
     }
 }
@@ -485,6 +627,79 @@ private fun ensureGreenScreenQuery(raw: String): String {
     }
 }
 
+/** Zero-key live Mixkit stock video helper + built-in Green Screen MP4 catalog fallback. */
+private object MixkitFreeVideoHelper {
+    private val VIDEO_MP4 = Regex(
+        """https://assets\.mixkit\.co/videos/(\d+)/\1-(720|360)\.mp4""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val THUMB_JPG = Regex(
+        """https://assets\.mixkit\.co/videos/(\d+)/\1-thumb-[^"'\s]+\.jpg""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    suspend fun searchNoKey(query: String, providerLabel: String): OnlineSearchResult {
+        val cleanTag = query.trim().lowercase()
+            .replace("green screen", "")
+            .replace("greenscreen", "")
+            .trim()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+        val slug = when {
+            cleanTag.isBlank() -> "green-screen"
+            "ledakan" in cleanTag || "explosion" in cleanTag -> "explosion"
+            "api" in cleanTag || "asap" in cleanTag || "fire" in cleanTag || "smoke" in cleanTag -> "fire"
+            "partikel" in cleanTag || "particle" in cleanTag -> "particles"
+            "transisi" in cleanTag || "transition" in cleanTag -> "transition"
+            "subscribe" in cleanTag -> "subscribe"
+            "kartun" in cleanTag || "meme" in cleanTag || "cartoon" in cleanTag -> "green-screen"
+            else -> cleanTag
+        }
+        val liveItems = runCatching {
+            val html = OnlineHttp.getText("https://mixkit.co/free-stock-video/$slug/")
+            val thumbsById = HashMap<String, String>()
+            for (tm in THUMB_JPG.findAll(html)) {
+                thumbsById.putIfAbsent(tm.groupValues[1], tm.value)
+            }
+            val bestMp4ById = LinkedHashMap<String, Pair<String, Int>>()
+            for (vm in VIDEO_MP4.findAll(html)) {
+                val vid = vm.groupValues[1]
+                val res = vm.groupValues[2].toIntOrNull() ?: 360
+                val prev = bestMp4ById[vid]
+                if (prev == null || res > prev.second) {
+                    bestMp4ById[vid] = vm.value to res
+                }
+            }
+            val titlePrefix = slug.replace('-', ' ').split(' ')
+                .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            bestMp4ById.entries.take(18).mapIndexed { idx, (vid, pair) ->
+                OnlineAssetItem(
+                    id = "mkgs_$vid",
+                    title = "$titlePrefix Overlay #${idx + 1}",
+                    author = "Mixkit Free",
+                    durationSec = null,
+                    previewUrl = pair.first,
+                    downloadUrl = pair.first,
+                    thumbnailUrl = thumbsById[vid],
+                    fileExtension = "mp4",
+                    category = OnlineCategory.GreenScreen,
+                    mediaKind = OnlineMediaKind.VideoOverlay,
+                    providerName = providerLabel,
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val builtIn = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.greenScreen, query)
+        val merged = LinkedHashMap<String, OnlineAssetItem>()
+        for (item in builtIn) merged.putIfAbsent(item.downloadUrl, item)
+        for (item in liveItems) merged.putIfAbsent(item.downloadUrl, item)
+        return OnlineSearchResult(
+            items = merged.values.toList(),
+            notice = "Katalog Green Screen bawaan aktif tanpa API Key (API Key $providerLabel opsional di ⚙).",
+        )
+    }
+}
+
 private object PixabayVideoProvider : OnlineAssetProvider {
     override val id = "pixabay_video"
     override val displayName = "Pixabay Video"
@@ -493,11 +708,7 @@ private object PixabayVideoProvider : OnlineAssetProvider {
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         val q = ensureGreenScreenQuery(query)
         if (config.pixabayKey.isBlank()) {
-            val fallback = CustomCatalogProvider(OnlineCategory.GreenScreen).search(q, subTab, config)
-            return fallback.copy(
-                missingKeyProvider = displayName,
-                notice = "Isi Pixabay API Key (gratis di pixabay.com/api/docs) pada ikon Pengaturan (⚙) untuk mencari video Green Screen, atau gunakan Katalog Kustom.",
-            )
+            return MixkitFreeVideoHelper.searchNoKey(q, displayName)
         }
         val url = "https://pixabay.com/api/videos/?key=${OnlineHttp.encode(config.pixabayKey)}" +
             "&q=${OnlineHttp.encode(q)}&per_page=20&safesearch=true"
@@ -508,7 +719,6 @@ private object PixabayVideoProvider : OnlineAssetProvider {
                 for (i in 0 until hits.length()) {
                     val h = hits.optJSONObject(i) ?: continue
                     val videos = h.optJSONObject("videos") ?: continue
-                    // Prefer lightweight 720p/540p (`small` or `medium`) for smooth mobile editing.
                     val chosen = videos.optJSONObject("small")?.takeIf { it.optString("url").isNotBlank() }
                         ?: videos.optJSONObject("medium")?.takeIf { it.optString("url").isNotBlank() }
                         ?: videos.optJSONObject("tiny")?.takeIf { it.optString("url").isNotBlank() }
@@ -534,12 +744,9 @@ private object PixabayVideoProvider : OnlineAssetProvider {
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "Pixabay Video gagal dimuat (${err.message ?: "error jaringan"}). Periksa API Key di Pengaturan.",
-            )
+            if (items.isEmpty()) MixkitFreeVideoHelper.searchNoKey(q, displayName) else OnlineSearchResult(items = items)
+        }.getOrElse {
+            MixkitFreeVideoHelper.searchNoKey(q, displayName)
         }
     }
 }
@@ -552,11 +759,7 @@ private object PexelsVideoProvider : OnlineAssetProvider {
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         val q = ensureGreenScreenQuery(query)
         if (config.pexelsKey.isBlank()) {
-            val fallback = CustomCatalogProvider(OnlineCategory.GreenScreen).search(q, subTab, config)
-            return fallback.copy(
-                missingKeyProvider = displayName,
-                notice = "Isi Pexels API Key (gratis di pexels.com/api) pada ikon Pengaturan (⚙) untuk mencari Green Screen Pexels, atau gunakan Katalog Kustom.",
-            )
+            return MixkitFreeVideoHelper.searchNoKey(q, displayName)
         }
         val url = "https://api.pexels.com/videos/search?query=${OnlineHttp.encode(q)}&per_page=20"
         return runCatching {
@@ -600,17 +803,76 @@ private object PexelsVideoProvider : OnlineAssetProvider {
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "Pexels Video gagal dimuat (${err.message ?: "error jaringan"}). Periksa API Key di Pengaturan.",
-            )
+            if (items.isEmpty()) MixkitFreeVideoHelper.searchNoKey(q, displayName) else OnlineSearchResult(items = items)
+        }.getOrElse {
+            MixkitFreeVideoHelper.searchNoKey(q, displayName)
         }
     }
 }
 
 // ── 3. GIF & Stiker Animasi Providers ─────────────────────────────────────────────────────────────
+
+/** Live zero-API-key Tenor web search helper + built-in animated GIF/Sticker catalog fallback. */
+private object PublicGifSearchHelper {
+    private val TENOR_MEDIA = Regex(
+        """https://media1?\.tenor\.com/(?:m/)?([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)\.(mp4|gif)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    suspend fun searchNoKey(query: String, subTab: String, providerLabel: String): OnlineSearchResult {
+        val raw = query.trim().ifBlank { if (subTab == "sticker") "sparkle" else "funny" }
+        val slug = raw.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "funny" }
+        val suffix = if (subTab == "sticker") "stickers" else "gifs"
+        val liveItems = runCatching {
+            val html = OnlineHttp.getText(
+                "https://tenor.com/search/$slug-$suffix",
+                headers = mapOf("Referer" to "https://tenor.com/"),
+            )
+            // Group by slug name so each animation gets its MP4 download + GIF thumbnail
+            val mp4BySlug = LinkedHashMap<String, String>()
+            val gifBySlug = LinkedHashMap<String, String>()
+            for (m in TENOR_MEDIA.findAll(html)) {
+                val name = m.groupValues[2]
+                val ext = m.groupValues[3].lowercase()
+                if (ext == "mp4") mp4BySlug.putIfAbsent(name, m.value)
+                else gifBySlug.putIfAbsent(name, m.value)
+            }
+            val keys = (mp4BySlug.keys + gifBySlug.keys).distinct().take(24)
+            keys.mapIndexedNotNull { idx, name ->
+                val mp4 = mp4BySlug[name]
+                val gif = gifBySlug[name]
+                val dl = mp4 ?: gif ?: return@mapIndexedNotNull null
+                val title = name.replace('-', ' ').replace('_', ' ')
+                    .split(' ')
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                    .ifBlank { "GIF #${idx + 1}" }
+                OnlineAssetItem(
+                    id = "pubgif_${name.take(36)}_$idx",
+                    title = title,
+                    author = "Tenor Publik",
+                    durationSec = null,
+                    previewUrl = dl,
+                    downloadUrl = dl,
+                    thumbnailUrl = gif,
+                    fileExtension = if (mp4 != null) "mp4" else "gif",
+                    category = OnlineCategory.GifSticker,
+                    mediaKind = OnlineMediaKind.AnimatedOverlay,
+                    providerName = providerLabel,
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val builtIn = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.gifs, query)
+        val merged = LinkedHashMap<String, OnlineAssetItem>()
+        for (item in liveItems) merged.putIfAbsent(item.downloadUrl, item)
+        for (item in builtIn) merged.putIfAbsent(item.downloadUrl, item)
+        return OnlineSearchResult(
+            items = merged.values.toList(),
+            notice = "Pencarian GIF & Stiker publik aktif tanpa API Key (API Key $providerLabel opsional di ⚙).",
+        )
+    }
+}
 
 private object GiphyProvider : OnlineAssetProvider {
     override val id = "giphy"
@@ -619,11 +881,7 @@ private object GiphyProvider : OnlineAssetProvider {
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         if (config.giphyKey.isBlank()) {
-            val fallback = CustomCatalogProvider(OnlineCategory.GifSticker).search(query, subTab, config)
-            return fallback.copy(
-                missingKeyProvider = displayName,
-                notice = "Isi GIPHY API Key (gratis di developers.giphy.com) pada ikon Pengaturan (⚙) untuk memuat GIF & Stiker GIPHY, atau gunakan Katalog Kustom.",
-            )
+            return PublicGifSearchHelper.searchNoKey(query, subTab, displayName)
         }
         val kind = if (subTab == "sticker") "stickers" else "gifs"
         val q = query.trim()
@@ -667,12 +925,9 @@ private object GiphyProvider : OnlineAssetProvider {
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "GIPHY gagal dimuat (${err.message ?: "error jaringan"}). Periksa API Key di Pengaturan.",
-            )
+            if (items.isEmpty()) PublicGifSearchHelper.searchNoKey(query, subTab, displayName) else OnlineSearchResult(items = items)
+        }.getOrElse {
+            PublicGifSearchHelper.searchNoKey(query, subTab, displayName)
         }
     }
 }
@@ -684,11 +939,7 @@ private object TenorProvider : OnlineAssetProvider {
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         if (config.tenorKey.isBlank()) {
-            val fallback = CustomCatalogProvider(OnlineCategory.GifSticker).search(query, subTab, config)
-            return fallback.copy(
-                missingKeyProvider = displayName,
-                notice = "Isi Tenor API Key (gratis di developers.google.com/tenor) pada ikon Pengaturan (⚙) untuk mencari GIF & Stiker Tenor, atau gunakan Katalog Kustom.",
-            )
+            return PublicGifSearchHelper.searchNoKey(query, subTab, displayName)
         }
         val q = query.trim()
         val filter = if (subTab == "sticker") "&searchfilter=sticker" else ""
@@ -732,12 +983,9 @@ private object TenorProvider : OnlineAssetProvider {
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "Tenor gagal dimuat (${err.message ?: "error jaringan"}). Periksa API Key di Pengaturan.",
-            )
+            if (items.isEmpty()) PublicGifSearchHelper.searchNoKey(query, subTab, displayName) else OnlineSearchResult(items = items)
+        }.getOrElse {
+            PublicGifSearchHelper.searchNoKey(query, subTab, displayName)
         }
     }
 }
@@ -749,84 +997,123 @@ private object NcsMusicProvider : OnlineAssetProvider {
     override val displayName = "NCS"
     override val category = OnlineCategory.NcsMusic
 
-    private val NCS_TRACK_BTN = Regex(
-        """data-url=["'](https://[^"']+\.mp3[^"']*)["'][^>]*data-track=["']([^"']+)["'][^>]*data-artist=["']([^"']+)["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val NCS_ALT_BTN = Regex(
-        """data-track=["']([^"']+)["'][^>]*data-artist=["']([^"']+)["'][^>]*data-url=["'](https://[^"']+\.mp3[^"']*)["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val NCS_GENERIC_MP3 = Regex(
-        """https://ncsmusic\.s3\.eu-west-1\.amazonaws\.com/tracks/[^"'\\s]+\.mp3""",
+    private val NCS_AUDIO_MP3 = Regex(
+        """https://audio\.ncs\.io/[^"'\s]+\.mp3""",
         RegexOption.IGNORE_CASE,
     )
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         val q = query.trim()
-        val url = if (q.isEmpty()) {
-            "https://ncs.io/music"
-        } else {
-            "https://ncs.io/music-search?q=${OnlineHttp.encode(q)}"
-        }
-        return runCatching {
-            val html = OnlineHttp.getText(url, headers = mapOf("Referer" to "https://ncs.io/"))
-            val seen = LinkedHashSet<String>()
-            val items = ArrayList<OnlineAssetItem>()
+        val liveItems = runCatching {
+            val html = OnlineHttp.getText("https://ncs.io/music", headers = mapOf("Referer" to "https://ncs.io/"))
+            parseNcsPoolJson(html).ifEmpty { parseNcsFallbackMp3s(html) }
+        }.getOrDefault(emptyList())
 
-            fun addNcs(mp3: String, rawTitle: String, rawArtist: String) {
-                if (!seen.add(mp3)) return
-                val title = OnlineHttp.unescapeHtml(rawTitle).ifBlank { "NCS Track" }
-                val artist = OnlineHttp.unescapeHtml(rawArtist).ifBlank { "NoCopyrightSounds" }
-                val credit = "Track: $artist - $title [NCS Release]\nMusic provided by NoCopyrightSounds.\nFree Download / Stream: https://ncs.io/"
-                items += OnlineAssetItem(
-                    id = "ncs_${mp3.hashCode()}",
-                    title = title,
-                    author = artist,
-                    durationSec = null,
-                    previewUrl = mp3,
-                    downloadUrl = mp3,
-                    fileExtension = "mp3",
-                    category = OnlineCategory.NcsMusic,
-                    mediaKind = OnlineMediaKind.Audio,
-                    providerName = "NCS",
-                    attributionText = credit,
-                )
-            }
+        val combined = LinkedHashMap<String, OnlineAssetItem>()
+        for (item in liveItems) combined.putIfAbsent(item.downloadUrl, item)
+        for (item in BuiltInOnlineCatalogs.ncsMusic) combined.putIfAbsent(item.downloadUrl, item)
 
-            for (m in NCS_TRACK_BTN.findAll(html)) {
-                addNcs(m.groupValues[1], m.groupValues[2], m.groupValues[3])
-                if (items.size >= 24) break
-            }
-            if (items.isEmpty()) {
-                for (m in NCS_ALT_BTN.findAll(html)) {
-                    addNcs(m.groupValues[3], m.groupValues[1], m.groupValues[2])
-                    if (items.size >= 24) break
-                }
-            }
-            if (items.isEmpty()) {
-                for (m in NCS_GENERIC_MP3.findAll(html)) {
-                    val mp3 = m.value
-                    val base = mp3.substringAfterLast('/').substringBeforeLast('.')
-                        .replace('-', ' ').replace('_', ' ')
-                    addNcs(mp3, base, "NoCopyrightSounds")
-                    if (items.size >= 24) break
-                }
-            }
-            if (items.isEmpty()) {
-                OnlineSearchResult(
-                    items = emptyList(),
-                    notice = "Tidak ditemukan lagu NCS untuk \"$q\". Coba mood Electronic, Phonk, House, atau gunakan Free Music Archive / Katalog Kustom.",
-                )
+        val all = combined.values.toList()
+        val filtered = BuiltInOnlineCatalogs.filterBuiltIn(all, q)
+        return OnlineSearchResult(items = filtered)
+    }
+
+    /** Extracts the structured `"pool":[{title, artist, art, mp3, g, m}, ...]` catalog embedded in ncs.io/music. */
+    private fun parseNcsPoolJson(html: String): List<OnlineAssetItem> {
+        val marker = html.indexOf("\"pool\":[")
+        if (marker < 0) return emptyList()
+        val start = marker + 7
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var end = -1
+        val limit = kotlin.math.min(html.length, start + 500_000)
+        for (i in start until limit) {
+            val ch = html[i]
+            if (inString) {
+                if (escaped) escaped = false
+                else if (ch == '\\') escaped = true
+                else if (ch == '\u0022') inString = false
             } else {
-                OnlineSearchResult(items = items)
+                when (ch) {
+                    '\u0022' -> inString = true
+                    '[' -> depth++
+                    ']' -> {
+                        depth--
+                        if (depth == 0) {
+                            end = i + 1
+                            break
+                        }
+                    }
+                }
             }
-        }.getOrElse { err ->
-            OnlineSearchResult(
-                items = emptyList(),
-                notice = "NCS sedang tidak dapat diakses (${err.message ?: "error jaringan"}). Coba Free Music Archive atau Katalog Kustom.",
+        }
+        if (end <= start) return emptyList()
+        val arr = runCatching { JSONArray(html.substring(start, end)) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<OnlineAssetItem>(arr.length())
+        val seen = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val mp3 = obj.optString("mp3").trim()
+            if (mp3.isBlank() || !seen.add(mp3)) continue
+            val title = obj.optString("title").trim().ifBlank { "NCS Track #${i + 1}" }
+            val artist = obj.optString("artist").trim().ifBlank { "NoCopyrightSounds" }
+            val art = obj.optString("art").trim().ifBlank { null }
+            val genre = obj.optString("g").trim()
+            val moodsArr = obj.optJSONArray("m")
+            val moods = buildString {
+                if (genre.isNotEmpty()) append(genre).append(' ')
+                if (moodsArr != null) {
+                    for (j in 0 until moodsArr.length()) {
+                        append(moodsArr.optString(j)).append(' ')
+                    }
+                }
+                append("electronic ncs music")
+            }
+            val credit = "Track: $artist - $title [NCS Release]\nMusic provided by NoCopyrightSounds.\nFree Download / Stream: https://ncs.io/"
+            out += OnlineAssetItem(
+                id = "ncs_${obj.optString("id", "$i")}_${mp3.hashCode()}",
+                title = title,
+                author = artist,
+                durationSec = null,
+                previewUrl = mp3,
+                downloadUrl = mp3,
+                thumbnailUrl = art,
+                fileExtension = "mp3",
+                category = OnlineCategory.NcsMusic,
+                mediaKind = OnlineMediaKind.Audio,
+                providerName = "NCS",
+                attributionText = credit,
+                tags = moods,
             )
         }
+        return out
+    }
+
+    private fun parseNcsFallbackMp3s(html: String): List<OnlineAssetItem> {
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<OnlineAssetItem>()
+        for (m in NCS_AUDIO_MP3.findAll(html)) {
+            val mp3 = m.value
+            if (!seen.add(mp3)) continue
+            val slug = mp3.substringBeforeLast('/').substringAfterLast('/').ifBlank { "NCS Track" }
+            val title = slug.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
+            out += OnlineAssetItem(
+                id = "ncs_fb_${mp3.hashCode()}",
+                title = title,
+                author = "NoCopyrightSounds",
+                durationSec = null,
+                previewUrl = mp3,
+                downloadUrl = mp3,
+                fileExtension = "mp3",
+                category = OnlineCategory.NcsMusic,
+                mediaKind = OnlineMediaKind.Audio,
+                providerName = "NCS",
+                attributionText = "Track: $title [NCS Release]\nMusic provided by NoCopyrightSounds.\nFree Download / Stream: https://ncs.io/",
+            )
+            if (out.size >= 24) break
+        }
+        return out
     }
 }
 
@@ -836,10 +1123,14 @@ private object PixabayMusicProvider : OnlineAssetProvider {
     override val category = OnlineCategory.NcsMusic
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
-        val fallback = CustomCatalogProvider(OnlineCategory.NcsMusic).search(query, subTab, config)
-        return fallback.copy(
-            missingKeyProvider = if (config.pixabayKey.isBlank()) displayName else null,
-            notice = "API publik Pixabay belum menyediakan endpoint Audio Music langsung. Gunakan NCS, Free Music Archive, atau tempel URL Katalog JSON Kustom di Pengaturan (⚙).",
+        if (config.customCatalogUrl.isNotBlank()) {
+            val custom = CustomCatalogProvider(OnlineCategory.NcsMusic).search(query, subTab, config)
+            if (custom.items.isNotEmpty()) return custom
+        }
+        val ncs = NcsMusicProvider.search(query, subTab, config)
+        return OnlineSearchResult(
+            items = ncs.items,
+            notice = "Menampilkan katalog musik bebas royalti NCS bawaan (langsung streaming & unduh tanpa API Key).",
         )
     }
 }
@@ -850,14 +1141,26 @@ private object FreeMusicArchiveProvider : OnlineAssetProvider {
     override val category = OnlineCategory.NcsMusic
 
     private val FMA_DATA = Regex(
-        """data-track-info=["'](\{[^"']+\})["']""",
+        """data-track-info=["'](\{[\s\S]*?\})["']""",
         RegexOption.IGNORE_CASE,
     )
 
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
-        val q = query.trim().ifBlank { "electronic" }
-        val url = "https://freemusicarchive.org/search?quicksearch=${OnlineHttp.encode(q)}"
-        return runCatching {
+        val q = query.trim()
+        val genreSlug = when (q.lowercase()) {
+            "electronic", "gaming", "energetic" -> "Electronic"
+            "house", "phonk" -> "Electronic"
+            "lo-fi", "lofi", "chill" -> "Ambient"
+            else -> ""
+        }
+        val url = if (genreSlug.isNotEmpty()) {
+            "https://freemusicarchive.org/genre/$genreSlug/"
+        } else if (q.isEmpty()) {
+            "https://freemusicarchive.org/genre/Electronic/"
+        } else {
+            "https://freemusicarchive.org/search?quicksearch=${OnlineHttp.encode(q)}"
+        }
+        val live = runCatching {
             val html = OnlineHttp.getText(url)
             val seen = LinkedHashSet<String>()
             val items = ArrayList<OnlineAssetItem>()
@@ -885,18 +1188,16 @@ private object FreeMusicArchiveProvider : OnlineAssetProvider {
                 )
                 if (items.size >= 24) break
             }
-            if (items.isEmpty()) {
-                OnlineSearchResult(
-                    items = emptyList(),
-                    notice = "Tidak ada lagu Free Music Archive untuk \"$q\". Coba NCS atau Katalog Kustom JSON.",
-                )
-            } else {
-                OnlineSearchResult(items = items)
-            }
-        }.getOrElse { err ->
+            items
+        }.getOrDefault(emptyList())
+
+        return if (live.isNotEmpty()) {
+            OnlineSearchResult(items = live)
+        } else {
+            val builtIn = BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.ncsMusic, q)
             OnlineSearchResult(
-                items = emptyList(),
-                notice = "Free Music Archive tidak dapat diakses (${err.message ?: "error jaringan"}). Coba NCS atau Katalog Kustom.",
+                items = builtIn,
+                notice = "Menampilkan katalog musik bebas royalti bawaan (FMA tidak mengembalikan hasil langsung).",
             )
         }
     }
@@ -920,18 +1221,25 @@ private fun parseDurationText(text: String): Double? {
     }
 }
 
-// ── 5. Custom JSON Catalog Provider (Works across ALL 4 Categories) ───────────────────────────────
+// ── 5. Custom JSON Catalog Provider (Works across ALL 4 Categories + Built-in Default) ───────────
 
 private class CustomCatalogProvider(override val category: OnlineCategory) : OnlineAssetProvider {
     override val id = "custom_json"
     override val displayName = "Katalog Kustom (JSON)"
 
+    private fun builtInForCategory(query: String): List<OnlineAssetItem> = when (category) {
+        OnlineCategory.Sfx -> BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.sfx, query)
+        OnlineCategory.GreenScreen -> BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.greenScreen, query)
+        OnlineCategory.GifSticker -> BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.gifs, query)
+        OnlineCategory.NcsMusic -> BuiltInOnlineCatalogs.filterBuiltIn(BuiltInOnlineCatalogs.ncsMusic, query)
+    }
+
     override suspend fun search(query: String, subTab: String, config: OnlineSourceConfig): OnlineSearchResult {
         val customUrl = config.customCatalogUrl.trim()
         if (customUrl.isBlank()) {
             return OnlineSearchResult(
-                items = emptyList(),
-                notice = "Belum ada URL Katalog JSON Kustom. Ketuk ikon Pengaturan (⚙) di pojok kanan atas untuk menempelkan URL JSON katalog milik Anda.",
+                items = builtInForCategory(query),
+                notice = "Menampilkan Katalog Bawaan. Anda juga bisa menempelkan URL Katalog JSON sendiri di ikon Pengaturan (⚙).",
             )
         }
         return runCatching {
@@ -992,11 +1300,18 @@ private class CustomCatalogProvider(override val category: OnlineCategory) : Onl
                     )
                 }
             }
-            OnlineSearchResult(items = items)
-        }.getOrElse { err ->
+            if (items.isEmpty()) {
+                OnlineSearchResult(
+                    items = builtInForCategory(query),
+                    notice = "Tidak ada item cocok di URL JSON Kustom — menampilkan Katalog Bawaan.",
+                )
+            } else {
+                OnlineSearchResult(items = items)
+            }
+        }.getOrElse {
             OnlineSearchResult(
-                items = emptyList(),
-                notice = "Katalog JSON Kustom gagal dibaca (${err.message ?: "format/jaringan error"}). Pastikan URL mengarah ke JSON array valid.",
+                items = builtInForCategory(query),
+                notice = "URL Katalog JSON Kustom gagal dibaca — menampilkan Katalog Bawaan.",
             )
         }
     }

@@ -1150,7 +1150,7 @@ private fun TranscriptEditorView(
 
         // Scrollable full-video segment list
         LazyColumn(
-            Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp),
+            Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(segments, key = { it.id }) { clip ->

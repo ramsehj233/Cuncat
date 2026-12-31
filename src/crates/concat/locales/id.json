@@ -703,7 +703,7 @@
   "online.searchAction": "Cari",
   "online.searchGreenScreenHint": "Cari overlay (otomatis tambah \"green screen\")…",
   "online.searchHint": "Cari aset online…",
-  "online.settingsHint": "Isi API Key gratis tiap sumber web atau tempel URL Katalog JSON milik Anda.",
+  "online.settingsHint": "Opsional — tanpa API Key tetap bisa memakai katalog bawaan, MyInstants, Mixkit, Tenor, dan NCS. Anda juga bisa menempelkan URL Katalog JSON Kustom.",
   "online.settingsTitle": "Pengaturan Sumber Online",
   "online.setupKey": "Atur Key",
   "online.sourceLabel": "Sumber:",

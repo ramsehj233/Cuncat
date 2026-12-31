@@ -97,7 +97,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Top-level CapCut-style Color Studio tabs. */
-private enum class CapCutColorTab(val labelRes: Int) {
+enum class CapCutColorTab(val labelRes: Int) {
     Preset(R.string.colorStudio_tabPreset),
     Filter(R.string.mediaPane_filters),
     Adjust(R.string.common_adjust),
@@ -212,6 +212,9 @@ fun ColorStudioPanel(
     scopes: ColorScopes?,
     presets: List<ColorPreset>,
     busy: Boolean,
+    initialTab: CapCutColorTab = CapCutColorTab.Adjust,
+    openNonce: Int = 0,
+    filterTabContent: (@Composable () -> Unit)? = null,
     onUpdate: (ColorGradeParams) -> Unit,
     onApplyAllClips: (ColorGradeParams) -> Unit,
     onOpenFilters: () -> Unit,
@@ -225,7 +228,7 @@ fun ColorStudioPanel(
     onReset: () -> Unit,
     onClose: () -> Unit,
 ) {
-    var mainTab by remember { mutableStateOf(CapCutColorTab.Adjust) }
+    var mainTab by remember(initialTab, openNonce) { mutableStateOf(initialTab) }
     var adjustSub by remember { mutableStateOf(AdjustSubTab.Manual) }
     var activeParam by remember { mutableStateOf(AdjustParam.Brightness) }
     var showScopes by remember { mutableStateOf(false) }
@@ -247,10 +250,8 @@ fun ColorStudioPanel(
 
     Column(
         Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
+            .fillMaxSize()
             .background(ConcatColors.panel)
-            .border(1.dp, ConcatColors.line, RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
             .navigationBarsPadding(),
     ) {
         // ── Main Tab Row: Preset | Filter | Sesuaikan | Kualitas video + Check (✓) ──
@@ -335,193 +336,211 @@ fun ColorStudioPanel(
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(ConcatColors.line))
 
-        // ── Tab Content Body ──
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 460.dp)
-                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            when (mainTab) {
-                CapCutColorTab.Preset -> ColorPresetTab(
-                    presets = presets,
-                    onApplyBuiltIn = { commit(it) },
-                    onApplyUser = { onApplyPreset(it) },
-                    onDeleteUser = onDeletePreset,
-                    onSaveClick = {
-                        presetName = ""
-                        savingPreset = true
-                    },
-                )
-                CapCutColorTab.Filter -> ColorFilterTab(
-                    draft = draft,
-                    onDraft = { draft = it },
-                    onCommit = ::commit,
-                    onPickLut = onPickLut,
-                    onOpenFilters = onOpenFilters,
-                )
-                CapCutColorTab.Adjust -> {
-                    // Sub-tabs: Pintar | Sesuaikan
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(Radii.md))
-                            .background(ConcatColors.raised)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        for (sub in AdjustSubTab.entries) {
-                            val active = adjustSub == sub
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(Radii.sm))
-                                    .background(if (active) ConcatColors.panel else Color.Transparent)
-                                    .border(1.dp, if (active) ConcatColors.accent else Color.Transparent, RoundedCornerShape(Radii.sm))
-                                    .clickable { adjustSub = sub },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    stringResource(sub.labelRes),
-                                    style = ConcatType.caption,
-                                    color = if (active) ConcatColors.accent else ConcatColors.fgMuted,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                    }
-
-                    if (adjustSub == AdjustSubTab.Smart) {
-                        SmartEnhanceAndMatchView(
-                            draft = draft,
-                            busy = busy,
-                            onApplySmart = ::commit,
-                            onPickReference = onPickReference,
-                            onStrengthChange = { draft = draft.copy(matchStrength = it) },
-                            onStrengthDone = {
-                                if (!draft.refImagePath.isNullOrBlank()) {
-                                    onApplyMatch(draft.matchStrength, draft.skinProtect)
-                                } else {
-                                    commit(draft)
-                                }
+        // ── Tab Content Body (fills full expandable height cleanly) ──
+        if (mainTab == CapCutColorTab.Filter && filterTabContent != null) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                filterTabContent()
+            }
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (mainTab) {
+                        CapCutColorTab.Preset -> ColorPresetTab(
+                            presets = presets,
+                            onApplyBuiltIn = { commit(it) },
+                            onApplyUser = { onApplyPreset(it) },
+                            onDeleteUser = onDeletePreset,
+                            onSaveClick = {
+                                presetName = ""
+                                savingPreset = true
                             },
-                            onSkinProtectChange = { on ->
-                                val next = draft.copy(skinProtect = on)
-                                draft = next
-                                if (!next.refImagePath.isNullOrBlank()) {
-                                    onApplyMatch(next.matchStrength, on)
-                                } else {
-                                    onUpdate(next)
-                                }
-                            },
-                            onApplyMatch = { onApplyMatch(draft.matchStrength, draft.skinProtect) },
                         )
-                    } else {
-                        // Single focused active parameter control above the 18-icon LazyRow
-                        FocusedParamControl(
-                            param = activeParam,
+                        CapCutColorTab.Filter -> ColorFilterTab(
                             draft = draft,
                             onDraft = { draft = it },
                             onCommit = ::commit,
+                            onPickLut = onPickLut,
+                            onOpenFilters = onOpenFilters,
                         )
-
-                        // CapCut horizontal circular icon row (all 18 parameters in exact order)
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
+                        CapCutColorTab.Adjust -> Column(
+                            Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(AdjustParam.entries, key = { it.name }) { param ->
-                                val selected = activeParam == param
-                                val modified = isParamModified(param, draft)
-                                CircularParamItem(
-                                    label = stringResource(param.labelRes),
-                                    icon = param.icon,
-                                    selected = selected,
-                                    modified = modified,
-                                    onClick = { activeParam = param },
-                                )
+                            // Sub-tabs: Pintar | Sesuaikan
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(Radii.md))
+                                    .background(ConcatColors.raised)
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                for (sub in AdjustSubTab.entries) {
+                                    val active = adjustSub == sub
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(30.dp)
+                                            .clip(RoundedCornerShape(Radii.sm))
+                                            .background(if (active) ConcatColors.panel else Color.Transparent)
+                                            .border(1.dp, if (active) ConcatColors.accent else Color.Transparent, RoundedCornerShape(Radii.sm))
+                                            .clickable { adjustSub = sub },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            stringResource(sub.labelRes),
+                                            style = ConcatType.caption,
+                                            color = if (active) ConcatColors.accent else ConcatColors.fgMuted,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (adjustSub == AdjustSubTab.Smart) {
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    SmartEnhanceAndMatchView(
+                                        draft = draft,
+                                        busy = busy,
+                                        onApplySmart = ::commit,
+                                        onPickReference = onPickReference,
+                                        onStrengthChange = { draft = draft.copy(matchStrength = it) },
+                                        onStrengthDone = {
+                                            if (!draft.refImagePath.isNullOrBlank()) {
+                                                onApplyMatch(draft.matchStrength, draft.skinProtect)
+                                            } else {
+                                                commit(draft)
+                                            }
+                                        },
+                                        onSkinProtectChange = { on ->
+                                            val next = draft.copy(skinProtect = on)
+                                            draft = next
+                                            if (!next.refImagePath.isNullOrBlank()) {
+                                                onApplyMatch(next.matchStrength, on)
+                                            } else {
+                                                onUpdate(next)
+                                            }
+                                        },
+                                        onApplyMatch = { onApplyMatch(draft.matchStrength, draft.skinProtect) },
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    // Single focused active parameter control above the 18-icon LazyRow
+                                    FocusedParamControl(
+                                        param = activeParam,
+                                        draft = draft,
+                                        onDraft = { draft = it },
+                                        onCommit = ::commit,
+                                    )
+
+                                    // CapCut horizontal circular icon row (all 18 parameters in exact order)
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 2.dp),
+                                    ) {
+                                        items(AdjustParam.entries, key = { it.name }) { param ->
+                                            val selected = activeParam == param
+                                            val modified = isParamModified(param, draft)
+                                            CircularParamItem(
+                                                label = stringResource(param.labelRes),
+                                                icon = param.icon,
+                                                selected = selected,
+                                                modified = modified,
+                                                onClick = { activeParam = param },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
+                        CapCutColorTab.Quality -> VideoQualityTab(
+                            draft = draft,
+                            scopes = scopes,
+                            showScopes = showScopes,
+                            scopeMode = scopeMode,
+                            onToggleScopes = {
+                                showScopes = !showScopes
+                                if (showScopes) onRefreshScopes()
+                            },
+                            onScopeMode = { scopeMode = it },
+                            onRefreshScopes = onRefreshScopes,
+                            onDraft = { draft = it },
+                            onCommit = ::commit,
+                        )
                     }
                 }
-                CapCutColorTab.Quality -> VideoQualityTab(
-                    draft = draft,
-                    scopes = scopes,
-                    showScopes = showScopes,
-                    scopeMode = scopeMode,
-                    onToggleScopes = {
-                        showScopes = !showScopes
-                        if (showScopes) onRefreshScopes()
-                    },
-                    onScopeMode = { scopeMode = it },
-                    onRefreshScopes = onRefreshScopes,
-                    onDraft = { draft = it },
-                    onCommit = ::commit,
-                )
-            }
 
-            // ── Bottom Bar: Reset + Terapkan ke semua klip (main track) ──
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
+                // ── Bottom Bar: Reset + Terapkan ke semua klip (main track) ──
                 Row(
-                    Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(Radii.md))
-                        .background(ConcatColors.raised)
-                        .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
-                        .clickable {
-                            draft = ColorGradeParams()
-                            onReset()
-                        }
-                        .padding(horizontal = 12.dp),
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 ) {
-                    Icon(
-                        imageVector = ConcatIcons.Reset,
-                        contentDescription = stringResource(R.string.phoneCommon_reset),
-                        tint = ConcatColors.fgMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        stringResource(R.string.phoneCommon_reset),
-                        style = ConcatType.caption,
-                        color = ConcatColors.fg,
-                    )
-                }
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(Radii.md))
-                        .background(ConcatColors.accentSoft)
-                        .border(1.dp, ConcatColors.accent, RoundedCornerShape(Radii.md))
-                        .clickable(enabled = !busy) { onApplyAllClips(draft) }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = ConcatIcons.Copy,
-                        contentDescription = null,
-                        tint = ConcatColors.accent,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        stringResource(R.string.colorStudio_applyAllClips),
-                        style = ConcatType.label,
-                        color = ConcatColors.accent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(Radii.md))
+                            .background(ConcatColors.raised)
+                            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                            .clickable {
+                                draft = ColorGradeParams()
+                                onReset()
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = ConcatIcons.Reset,
+                            contentDescription = stringResource(R.string.phoneCommon_reset),
+                            tint = ConcatColors.fgMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            stringResource(R.string.phoneCommon_reset),
+                            style = ConcatType.caption,
+                            color = ConcatColors.fg,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(Radii.md))
+                            .background(ConcatColors.accentSoft)
+                            .border(1.dp, ConcatColors.accent, RoundedCornerShape(Radii.md))
+                            .clickable(enabled = !busy) { onApplyAllClips(draft) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = ConcatIcons.Copy,
+                            contentDescription = null,
+                            tint = ConcatColors.accent,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.colorStudio_applyAllClips),
+                            style = ConcatType.label,
+                            color = ConcatColors.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
