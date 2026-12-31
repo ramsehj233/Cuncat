@@ -99,6 +99,26 @@ enum Layer {
     Alone,
 }
 
+/// Keeps `concat.corner-pin` locked to a title or shape's painted ink block
+/// inside `art.canvas`, preventing desync or clipping when text changes or
+/// corner-pin perspective is applied across multiple text clips at once.
+fn sync_title_corner_pin(effects: &mut [concat_effects::AppliedFilter], art: &Art) {
+    let cw = f64::from(art.canvas.0.max(1));
+    let ch = f64::from(art.canvas.1.max(1));
+    let bw = (f64::from(art.block.0) / cw).clamp(0.02, 2.0);
+    let bh = (f64::from(art.block.1) / ch).clamp(0.02, 2.0);
+    let bx = (0.5 + f64::from(art.offset.0) / cw - bw * 0.5).clamp(-1.0, 1.0);
+    let by = (0.5 + f64::from(art.offset.1) / ch - bh * 0.5).clamp(-1.0, 1.0);
+    for fx in effects.iter_mut() {
+        if fx.id == "concat.corner-pin" {
+            fx.params.insert("box_x".to_owned(), bx);
+            fx.params.insert("box_y".to_owned(), by);
+            fx.params.insert("box_w".to_owned(), bw);
+            fx.params.insert("box_h".to_owned(), bh);
+        }
+    }
+}
+
 /// What one render left behind.
 #[derive(Clone, Debug)]
 struct Art {
@@ -643,6 +663,8 @@ impl Titles {
                     continue;
                 }
             };
+            let mut effects = concat_export::flatten::links(clip, &clip.effects);
+            sync_title_corner_pin(&mut effects, &art);
             let whole = ExportClip {
                 path: path.to_string_lossy().into_owned(),
                 hidden: !visible,
@@ -669,7 +691,7 @@ impl Titles {
                 flip_h: clip.picture.flip_h,
                 flip_v: clip.picture.flip_v,
                 blend: base.blend.clone(),
-                effects: concat_export::flatten::links(clip, &clip.effects),
+                effects,
                 // A keyed property's keys travel absolute, on a
                 // neutral base, as a media clip's do: the clip's own
                 // offset under keys put the title at the two added,

@@ -86,8 +86,28 @@ data class TextTemplate(
     val backgroundRadius: Double = 0.015,
 )
 
-/** 34 curated CapCut-style text templates (including 10 CapCut Pro signatures) using bundled fonts. */
+/** 54 curated CapCut-style text templates (including 30 Pro signatures) using verified bundled fonts. */
 val TEXT_TEMPLATES = listOf(
+    TextTemplate("concat.pro-netflix-red", "Cinema Red", "CINEMA", "Bebas Neue", 700.0, 0.125, textCase = "upper", color = "#e50914", strokeWidth = 0.012, strokeColor = "#000000", shadow = true),
+    TextTemplate("concat.pro-tiktok-glow", "TikTok Glow", "TREND", "Bricolage Grotesque", 800.0, 0.10, color = "#ffffff", strokeWidth = 0.016, strokeColor = "#ff0050", shadow = true),
+    TextTemplate("concat.pro-golden-script", "Golden Script", "Luxury", "Great Vibes", 400.0, 0.12, color = "#ffd76b", strokeWidth = 0.008, strokeColor = "#3a2200", shadow = true),
+    TextTemplate("concat.pro-cyber-glitch", "Cyber Glitch", "CYBER", "Audiowide", 400.0, 0.095, textCase = "upper", color = "#00ffa6", strokeWidth = 0.010, strokeColor = "#140033", background = "#09061acc", backgroundRadius = 0.012, shadow = true),
+    TextTemplate("concat.pro-kpop-pastel", "Pastel Dream", "Dream", "Comfortaa", 700.0, 0.088, color = "#ffd6f3", strokeWidth = 0.012, strokeColor = "#7a297b", shadow = true),
+    TextTemplate("concat.pro-doc-clean", "Dokumenter", "STORY", "DM Sans", 700.0, 0.068, align = "left", color = "#f4f6fa", background = "#0b0e14d6", backgroundRadius = 0.014, shadow = false),
+    TextTemplate("concat.pro-newspaper", "Headline Berita", "BREAKING", "Playfair Display SC", 700.0, 0.085, textCase = "upper", color = "#141414", background = "#f5efe0f2", backgroundRadius = 0.008, shadow = false),
+    TextTemplate("concat.pro-typewriter", "Mesin Ketik", "Chapter 1", "Special Elite", 400.0, 0.082, color = "#f2ece1", background = "#1a1612cc", backgroundRadius = 0.012, shadow = true),
+    TextTemplate("concat.pro-gothic-dark", "Gothic Dark", "Shadow", "UnifrakturMaguntia", 400.0, 0.115, color = "#e6e6eb", strokeWidth = 0.012, strokeColor = "#4a0018", shadow = true),
+    TextTemplate("concat.pro-retro-arcade", "Pixel Retro", "GAME ON", "Silkscreen", 400.0, 0.078, textCase = "upper", color = "#ffe600", strokeWidth = 0.010, strokeColor = "#1b0b42", background = "#11062bd9", backgroundRadius = 0.010, shadow = true),
+    TextTemplate("concat.pro-urban-graffiti", "Graffiti Pop", "STREET!", "Bungee", 400.0, 0.105, textCase = "upper", color = "#ff5500", strokeWidth = 0.015, strokeColor = "#ffffff", shadow = true),
+    TextTemplate("concat.pro-brush-vlog", "Brush Vlog", "Holiday", "Kaushan Script", 400.0, 0.108, color = "#fff4d9", strokeWidth = 0.009, strokeColor = "#26180a", shadow = true),
+    TextTemplate("concat.pro-handwrite", "Catatan Tangan", "My Notes", "Caveat Brush", 400.0, 0.105, color = "#ffffff", strokeWidth = 0.010, strokeColor = "#1e2a3a", shadow = true),
+    TextTemplate("concat.pro-sport-pro", "Sport Arena", "CHAMPION", "Teko", 700.0, 0.125, textCase = "upper", color = "#c8ff00", strokeWidth = 0.012, strokeColor = "#0a0c10", background = "#0d1117d6", backgroundRadius = 0.010, shadow = true),
+    TextTemplate("concat.pro-minimal-serif", "Elegan Serif", "Aesthetic", "Instrument Serif", 400.0, 0.11, italic = true, color = "#faf5eb", shadow = true),
+    TextTemplate("concat.pro-bold-slab", "Poster Tebal", "BIG DEAL", "Alfa Slab One", 400.0, 0.105, textCase = "upper", color = "#ffdd00", strokeWidth = 0.015, strokeColor = "#1a0d00", shadow = true),
+    TextTemplate("concat.pro-tokyo-neon", "Tokyo Neon", "TOKYO", "Zen Tokyo Zoo", 400.0, 0.115, textCase = "upper", color = "#ff36ab", strokeWidth = 0.010, strokeColor = "#0a0024", shadow = true),
+    TextTemplate("concat.pro-gamer-hud", "Gamer HUD", "VICTORY", "Black Ops One", 400.0, 0.105, textCase = "upper", color = "#39ff14", strokeWidth = 0.010, strokeColor = "#061a06", background = "#040d06cc", backgroundRadius = 0.012, shadow = true),
+    TextTemplate("concat.pro-comic-bubble", "Komik Lucu", "WHOA!", "Luckiest Guy", 400.0, 0.115, textCase = "upper", color = "#00e5ff", strokeWidth = 0.016, strokeColor = "#0a0a18", shadow = true),
+    TextTemplate("concat.pro-editorial-mag", "Majalah Pro", "FEATURE", "Yeseva One", 400.0, 0.10, textCase = "upper", color = "#ffffff", background = "#1a1218cc", backgroundRadius = 0.016, shadow = true),
     TextTemplate("concat.capcut-viral-yellow", "Viral Kuning", "VIRAL", "Archivo Black", 900.0, 0.115, textCase = "upper", color = "#ffe600", strokeWidth = 0.018, strokeColor = "#000000", shadow = true),
     TextTemplate("concat.capcut-gold-foil", "CapCut Gold", "ROYAL", "Cinzel Decorative", 700.0, 0.105, textCase = "upper", color = "#f6d365", strokeWidth = 0.008, strokeColor = "#5a3b00", shadow = true),
     TextTemplate("concat.capcut-podcast-pop", "Podcast Pop", "PODCAST", "Plus Jakarta Sans", 700.0, 0.072, textCase = "upper", color = "#0a0c10", background = "#c8ff2ee8", backgroundRadius = 0.022, shadow = false),

@@ -5,7 +5,7 @@ struct Params { amount: f32 }
 fn effect(uv: vec2<f32>) -> vec4<f32> {
     let c = sample(uv);
     let a = params.amount / 100.0;
-    var out = white_balance(c.rgb, mix(6500.0, 7050.0, a));
+    var out = white_balance(c.rgb, mix(6500.0, 5850.0, a));
     out = saturation(out, 1.0 - 0.14 * a);
     let sk = skin_mask(out);
     out = mix(out, out * vec3<f32>(1.03, 1.01, 0.99) + vec3<f32>(0.02), sk * 0.45 * a);

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.gang-hangat"
+name = "Gang Hangat"
+kind = "filter"
+category = "Film"
+order = 1
+intensity = "amount"
+aliases = ["gang-hangat", "warm-alley"]
+description = "Warm golden alleyway street film: amber highlights, rich bronze-brown shadows, muted olive greens and soft analog matte."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

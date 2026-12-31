@@ -259,6 +259,7 @@ impl Studio {
             "temperature" => grade.temperature = v.clamp(2000.0, 11000.0),
             "tint" => grade.tint = v.clamp(-100.0, 100.0),
             "exposure" => grade.exposure = v.clamp(-3.0, 3.0),
+            "brightness" => grade.brightness = v.clamp(-100.0, 100.0),
             "contrast" => grade.contrast = v.clamp(-100.0, 100.0),
             "highlights" => grade.highlights = v.clamp(-100.0, 100.0),
             "shadows" => grade.shadows = v.clamp(-100.0, 100.0),

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.misty-teal"
+name = "Misty Teal"
+kind = "filter"
+category = "Cinematic"
+order = 8
+intensity = "amount"
+aliases = ["misty-teal"]
+description = "Cinematic cool teal atmosphere: misty emerald foliage, deep slate shadows and balanced warm skin."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

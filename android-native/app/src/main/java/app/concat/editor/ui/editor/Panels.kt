@@ -681,7 +681,7 @@ fun TextPanel(
     perspectiveEditing: Boolean = false,
     onTogglePerspectiveOverlay: (Boolean) -> Unit = {},
     onCornerPin: (CornerPinState) -> Unit = {},
-    onApplyCornerPinAll: (CornerPinState) -> Unit = {},
+    onApplyCornerPinAll: (CornerPinState, Double, Double, Double, Double, Double) -> Unit = { _, _, _, _, _, _ -> },
     onOpenTranslate: (() -> Unit)? = null,
     onClose: () -> Unit,
     caption: Boolean = false,
@@ -1218,7 +1218,16 @@ fun TextPanel(
                     )
                     GhostButton(
                         stringResource(R.string.textPanel_perspectiveApplyAll),
-                        onClick = { onApplyCornerPinAll(pinState.copy(enabled = pinEnabled || !pinState.isIdentity)) },
+                        onClick = {
+                            onApplyCornerPinAll(
+                                pinState.copy(enabled = pinEnabled || !pinState.isIdentity),
+                                pitch.toDouble(),
+                                yaw.toDouble(),
+                                roll.toDouble(),
+                                depth.toDouble(),
+                                zoom.toDouble(),
+                            )
+                        },
                         height = 32.dp,
                     )
                 }
@@ -1294,6 +1303,186 @@ fun TextPanel(
 }
 
 /**
+ * PixelLab-style 4-Point Corner Pin & 3D Perspective studio for images, overlays,
+ * videos, and shapes: draggable 4 corners on preview + unclipped presets + 3D Pitch/Yaw/Roll
+ * sliders + one-tap "Apply to all images/clips".
+ */
+@Composable
+fun ImagePerspectivePanel(
+    clip: Clip,
+    perspectiveEditing: Boolean,
+    onTogglePerspectiveOverlay: (Boolean) -> Unit,
+    onCornerPin: (CornerPinState) -> Unit,
+    onPerspective: (pitch: Double, yaw: Double, roll: Double, depth: Double, zoom: Double) -> Unit,
+    onApplyAll: (CornerPinState, Double, Double, Double, Double, Double) -> Unit,
+    onClose: () -> Unit,
+) {
+    val pinState = remember(clip.id, clip.videoEffects) { CornerPinState.fromClip(clip) }
+    var pinEnabled by remember(clip.id, pinState.enabled) { mutableStateOf(pinState.enabled) }
+    val pfx = clip.videoEffects.firstOrNull { it.id == "concat.perspective-3d" && it.enabled }
+    var pitch by remember(clip.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("pitch") ?: 0.0).toFloat()) }
+    var yaw by remember(clip.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("yaw") ?: 0.0).toFloat()) }
+    var roll by remember(clip.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("roll") ?: 0.0).toFloat()) }
+    var depth by remember(clip.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("depth") ?: 55.0).toFloat()) }
+    var zoom by remember(clip.id, pfx?.raw?.toString()) { mutableFloatStateOf((pfx?.params?.get("zoom") ?: 100.0).toFloat()) }
+
+    fun pushPerspective() {
+        onPerspective(pitch.toDouble(), yaw.toDouble(), roll.toDouble(), depth.toDouble(), zoom.toDouble())
+    }
+
+    val applyAllLabel = if (clip.kind == ClipKind.Image) {
+        stringResource(R.string.perspective_applyAllImages)
+    } else {
+        stringResource(R.string.perspective_applyAllClips)
+    }
+
+    ToolPanel(
+        title = stringResource(R.string.textPanel_perspective),
+        onClose = onClose,
+        onConfirm = onClose,
+        actions = {
+            GhostButton(
+                stringResource(R.string.phoneCommon_reset),
+                onClick = {
+                    pinEnabled = false
+                    onTogglePerspectiveOverlay(false)
+                    onCornerPin(CornerPinState.IDENTITY)
+                    pitch = 0f
+                    yaw = 0f
+                    roll = 0f
+                    depth = 55f
+                    zoom = 100f
+                    pushPerspective()
+                },
+                height = 30.dp,
+                modifier = Modifier.padding(end = Spacing.sm),
+            )
+        },
+    ) {
+        PanelLabel(stringResource(R.string.perspective_imageHint))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChoiceChip(
+                stringResource(R.string.textPanel_cornerPinEnable),
+                selected = pinEnabled || perspectiveEditing,
+                onClick = {
+                    val nextOn = !pinEnabled
+                    pinEnabled = nextOn
+                    if (nextOn) {
+                        val nextPin = if (pinState.isIdentity) {
+                            CornerPinState(
+                                enabled = true,
+                                tlX = 0.10f, tlY = 0.06f,
+                                trX = 0.90f, trY = 0.06f,
+                                brX = 1.0f, brY = 1.0f,
+                                blX = 0.0f, blY = 1.0f,
+                            )
+                        } else {
+                            pinState.copy(enabled = true)
+                        }
+                        onCornerPin(nextPin)
+                        onTogglePerspectiveOverlay(true)
+                    } else {
+                        onTogglePerspectiveOverlay(false)
+                        onCornerPin(CornerPinState.IDENTITY)
+                    }
+                },
+            )
+            ChoiceChip(
+                stringResource(if (perspectiveEditing) R.string.phoneCommon_done else R.string.textPanel_cornerPinDrag),
+                selected = perspectiveEditing,
+                onClick = { onTogglePerspectiveOverlay(!perspectiveEditing) },
+            )
+            GhostButton(
+                applyAllLabel,
+                onClick = {
+                    onApplyAll(
+                        pinState.copy(enabled = pinEnabled || !pinState.isIdentity),
+                        pitch.toDouble(),
+                        yaw.toDouble(),
+                        roll.toDouble(),
+                        depth.toDouble(),
+                        zoom.toDouble(),
+                    )
+                },
+                height = 32.dp,
+            )
+        }
+
+        // Strictly inside [0..1]^2 so media textures never clip at the shader boundary.
+        val imagePresets = listOf(
+            R.string.textPanel_perspFlat to CornerPinState.IDENTITY,
+            R.string.textPanel_perspCinemaUp to CornerPinState(true, 0.14f, 0.06f, 0.86f, 0.06f, 1.0f, 1.0f, 0.0f, 1.0f),
+            R.string.textPanel_perspCinemaDown to CornerPinState(true, 0.0f, 0.0f, 1.0f, 0.0f, 0.86f, 0.94f, 0.14f, 0.94f),
+            R.string.textPanel_perspTiltLeft to CornerPinState(true, 0.02f, 0.0f, 0.94f, 0.14f, 0.94f, 0.86f, 0.02f, 1.0f),
+            R.string.textPanel_perspTiltRight to CornerPinState(true, 0.06f, 0.14f, 0.98f, 0.0f, 0.98f, 1.0f, 0.06f, 0.86f),
+            R.string.textPanel_perspCrawl to CornerPinState(true, 0.22f, 0.16f, 0.78f, 0.16f, 1.0f, 0.98f, 0.0f, 0.98f),
+            R.string.textPanel_perspIsoLeft to CornerPinState(true, 0.08f, 0.04f, 0.92f, 0.18f, 0.92f, 0.96f, 0.08f, 0.82f),
+            R.string.textPanel_perspIsoRight to CornerPinState(true, 0.08f, 0.18f, 0.92f, 0.04f, 0.92f, 0.82f, 0.08f, 0.96f),
+        )
+        PanelLabel(stringResource(R.string.textPanel_perspectivePresets))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            for ((labelRes, presetPin) in imagePresets) {
+                val isMatch = (!presetPin.enabled && pinState.isIdentity) ||
+                    (presetPin.enabled && abs(pinState.tlX - presetPin.tlX) < 0.03f && abs(pinState.trY - presetPin.trY) < 0.03f)
+                ChoiceChip(stringResource(labelRes), selected = isMatch, onClick = {
+                    pinEnabled = presetPin.enabled
+                    onCornerPin(presetPin)
+                    if (presetPin.enabled) onTogglePerspectiveOverlay(true)
+                })
+            }
+        }
+
+        ValueSlider(
+            label = stringResource(R.string.textPanel_perspPitch),
+            value = pitch,
+            range = -65f..65f,
+            describe = { "${it.roundToInt()}°" },
+            onChange = { pitch = it },
+            onDone = { pushPerspective() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.textPanel_perspYaw),
+            value = yaw,
+            range = -65f..65f,
+            describe = { "${it.roundToInt()}°" },
+            onChange = { yaw = it },
+            onDone = { pushPerspective() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.textPanel_perspRoll),
+            value = roll,
+            range = -45f..45f,
+            describe = { "${it.roundToInt()}°" },
+            onChange = { roll = it },
+            onDone = { pushPerspective() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.textPanel_perspDepth),
+            value = depth,
+            range = 0f..100f,
+            describe = { "${it.roundToInt()}%" },
+            onChange = { depth = it },
+            onDone = { pushPerspective() },
+        )
+        ValueSlider(
+            label = stringResource(R.string.common_scale),
+            value = zoom,
+            range = 50f..180f,
+            describe = { "${it.roundToInt()}%" },
+            onChange = { zoom = it },
+            onDone = { pushPerspective() },
+        )
+    }
+}
+
+/**
  * Effects, filters or transitions as a row of tiles over the clip:
  * "None" first, a tap applies, and the newest of this shelf's links
  * gets its strength slider beneath. "All" opens the full catalogue sheet
@@ -1342,6 +1531,7 @@ fun PackagePanel(
         stringResource(shelf.title),
         onClose = onClose,
         onConfirm = onClose,
+        scroll = shelf != Shelf.Filters,
         actions = { GhostButton(stringResource(R.string.common_all), onMore, icon = ConcatIcons.Search, height = 32.dp, modifier = Modifier.padding(end = Spacing.sm)) },
         padding = PaddingValues(vertical = Spacing.xs),
     ) {
@@ -1377,7 +1567,7 @@ fun PackagePanel(
                         onClick = { forceNewOverlay = !forceNewOverlay },
                     )
                 }
-                if (canApplyAll) {
+                if (canApplyAll && shelf != Shelf.Filters) {
                     val primaryField = if (videoLinks.isNotEmpty()) "videoEffects" else "filters"
                     val shareLinks = links.filter { it.first == primaryField }.map { it.third }
                     GhostButton(
@@ -1452,46 +1642,6 @@ fun PackagePanel(
             clip == null && shelf != Shelf.Transitions && !effectiveOverlay ->
                 PanelLabel(stringResource(R.string.phoneCatalogue_selectOrOverlay), Modifier.padding(horizontal = Spacing.lg))
         }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = Spacing.lg),
-        ) {
-            if (shelf != Shelf.Transitions) {
-                item(key = "none") {
-                    PackageTileSmall(
-                        name = stringResource(R.string.phoneCommon_none),
-                        tint = null,
-                        selected = links.isEmpty(),
-                        enabled = clip != null && links.isNotEmpty(),
-                    ) {
-                        clip?.let { c -> editor.removeLinks(c.id, links.map { it.first to it.second }) }
-                    }
-                }
-            }
-            items(offered, key = { it.id }) { pkg ->
-                val existingEntry = links.firstOrNull { it.third.id == pkg.id }
-                PackageTileSmall(
-                    name = pkg.name,
-                    tint = tileColour(pkg),
-                    selected = pkg.id in applied,
-                    enabled = clip != null || shelf == Shelf.Transitions || effectiveOverlay,
-                ) {
-                    when {
-                        forceNewOverlay -> {
-                            forceNewOverlay = false
-                            editor.addFilterOverlay(pkg.kind, pkg.id, pkg.name, fullTimeline = false)
-                        }
-                        existingEntry != null && shelf != Shelf.Transitions -> {
-                            focusedKey = "${existingEntry.first}:${existingEntry.second}:${existingEntry.third.id}"
-                        }
-                        else -> {
-                            focusedKey = null
-                            editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = effectiveOverlay)
-                        }
-                    }
-                }
-            }
-        }
         // The focused (or newest) link's strength, live as the finger moves.
         // Format-2 filters receive an implicit 0..100% intensity knob from the engine.
         val pkg = activeLink?.let { catalogue.find(it.third.id) }
@@ -1501,9 +1651,94 @@ fun PackagePanel(
             ?: pkg?.takeIf { it.kind == "filter" }?.let {
                 ParamInfo("intensity", intensityLabel, "float", 0.0, 100.0, 100.0, 1.0, "%", emptyList(), emptyList())
             }
-        // A transition's knobs are the clip itself, changed by picking another.
-        if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
-            LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor)
+
+        if (shelf == Shelf.Filters) {
+            val primaryField = if (videoLinks.isNotEmpty()) "videoEffects" else "filters"
+            val shareLinks = links.filter { it.first == primaryField }.map { it.third }
+            CapCutFilterGrid(
+                packages = offered,
+                view = editorUi.view,
+                selectedClip = clip,
+                position = editorUi.position,
+                appliedIds = applied,
+                focusedFilterId = activeLink?.third?.id,
+                enabled = clip != null || effectiveOverlay,
+                hasActiveLinks = links.isNotEmpty(),
+                showApplyAll = true,
+                onApplyAll = {
+                    if (shareLinks.isNotEmpty()) {
+                        editor.applyShelfToAllClips(shelfIds, shareLinks, primaryField)
+                    }
+                },
+                onClearAll = {
+                    clip?.let { c -> editor.removeLinks(c.id, links.map { it.first to it.second }) }
+                },
+                onPickFilter = { picked ->
+                    val existingEntry = links.firstOrNull { it.third.id == picked.id }
+                    when {
+                        forceNewOverlay -> {
+                            forceNewOverlay = false
+                            editor.addFilterOverlay(picked.kind, picked.id, picked.name, fullTimeline = false)
+                        }
+                        existingEntry != null -> {
+                            focusedKey = "${existingEntry.first}:${existingEntry.second}:${existingEntry.third.id}"
+                        }
+                        else -> {
+                            focusedKey = null
+                            editor.applyPackage(picked.kind, picked.id, picked.name, asOverlay = effectiveOverlay)
+                        }
+                    }
+                },
+                gridMaxHeight = 250.dp,
+                intensitySlot = if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
+                    { LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor) }
+                } else null,
+            )
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = Spacing.lg),
+            ) {
+                if (shelf != Shelf.Transitions) {
+                    item(key = "none") {
+                        PackageTileSmall(
+                            name = stringResource(R.string.phoneCommon_none),
+                            tint = null,
+                            selected = links.isEmpty(),
+                            enabled = clip != null && links.isNotEmpty(),
+                        ) {
+                            clip?.let { c -> editor.removeLinks(c.id, links.map { it.first to it.second }) }
+                        }
+                    }
+                }
+                items(offered, key = { it.id }) { pkgItem ->
+                    val existingEntry = links.firstOrNull { it.third.id == pkgItem.id }
+                    PackageTileSmall(
+                        name = pkgItem.name,
+                        tint = tileColour(pkgItem),
+                        selected = pkgItem.id in applied,
+                        enabled = clip != null || shelf == Shelf.Transitions || effectiveOverlay,
+                    ) {
+                        when {
+                            forceNewOverlay -> {
+                                forceNewOverlay = false
+                                editor.addFilterOverlay(pkgItem.kind, pkgItem.id, pkgItem.name, fullTimeline = false)
+                            }
+                            existingEntry != null && shelf != Shelf.Transitions -> {
+                                focusedKey = "${existingEntry.first}:${existingEntry.second}:${existingEntry.third.id}"
+                            }
+                            else -> {
+                                focusedKey = null
+                                editor.applyPackage(pkgItem.kind, pkgItem.id, pkgItem.name, asOverlay = effectiveOverlay)
+                            }
+                        }
+                    }
+                }
+            }
+            // A transition's knobs are the clip itself, changed by picking another.
+            if (clip != null && clip.kind != ClipKind.Transition && activeLink != null && pkg != null && knob != null) {
+                LinkStrength(clip, activeLink.first, activeLink.second, activeLink.third, pkg, knob, editor)
+            }
         }
     }
 }

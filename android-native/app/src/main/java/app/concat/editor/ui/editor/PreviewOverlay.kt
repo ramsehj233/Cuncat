@@ -948,8 +948,11 @@ fun PerspectivePinOverlay(
                         val change = event.changes.firstOrNull { it.pressed } ?: break
                         change.consume()
                         val local = box.unrotate(change.position)
-                        val nx = (local.x / bw + 0.5f).coerceIn(-1f, 2f)
-                        val ny = (local.y / bh + 0.5f).coerceIn(-1f, 2f)
+                        val isMedia = curClip.kind != ClipKind.Text && curClip.kind != ClipKind.Shape
+                        val lo = if (isMedia) 0f else -1f
+                        val hi = if (isMedia) 1f else 2f
+                        val nx = (local.x / bw + 0.5f).coerceIn(lo, hi)
+                        val ny = (local.y / bh + 0.5f).coerceIn(lo, hi)
                         val next = state.withCorner(picked, nx, ny)
                         state = next
                         curLive(next)

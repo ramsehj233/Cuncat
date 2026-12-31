@@ -4,6 +4,10 @@
     "file": "AbrilFatface-Regular.ttf"
   },
   {
+    "family": "Aclonica",
+    "file": "Aclonica-Regular.ttf"
+  },
+  {
     "family": "Alex Brush",
     "file": "AlexBrush-Regular.ttf"
   },
@@ -14,6 +18,10 @@
   {
     "family": "Allura",
     "file": "Allura-Regular.ttf"
+  },
+  {
+    "family": "Amaranth",
+    "file": "Amaranth-Bold.ttf"
   },
   {
     "family": "Amatic SC",
@@ -46,6 +54,10 @@
   {
     "family": "Bad Script",
     "file": "BadScript-Regular.ttf"
+  },
+  {
+    "family": "Balsamiq Sans",
+    "file": "BalsamiqSans-Bold.ttf"
   },
   {
     "family": "Bangers",
@@ -84,6 +96,10 @@
     "file": "BowlbyOneSC-Regular.ttf"
   },
   {
+    "family": "Bree Serif",
+    "file": "BreeSerif-Regular.ttf"
+  },
+  {
     "family": "Bricolage Grotesque",
     "file": "BricolageGrotesque-Bold.ttf"
   },
@@ -100,8 +116,16 @@
     "file": "BungeeShade-Regular.ttf"
   },
   {
+    "family": "Cardo",
+    "file": "Cardo-Regular.ttf"
+  },
+  {
     "family": "Carter One",
     "file": "CarterOne-Regular.ttf"
+  },
+  {
+    "family": "Caudex",
+    "file": "Caudex-Bold.ttf"
   },
   {
     "family": "Caveat",
@@ -116,12 +140,24 @@
     "file": "ChakraPetch-Bold.ttf"
   },
   {
+    "family": "Changa One",
+    "file": "ChangaOne-Regular.ttf"
+  },
+  {
+    "family": "Chewy",
+    "file": "Chewy-Regular.ttf"
+  },
+  {
     "family": "Cinzel",
     "file": "Cinzel-Regular.ttf"
   },
   {
     "family": "Cinzel Decorative",
     "file": "CinzelDecorative-Bold.ttf"
+  },
+  {
+    "family": "Classic Serif",
+    "file": "Cardo-Regular.ttf"
   },
   {
     "family": "Comfortaa",
@@ -152,6 +188,10 @@
     "file": "Creepster-Regular.ttf"
   },
   {
+    "family": "Damion",
+    "file": "Damion-Regular.ttf"
+  },
+  {
     "family": "Dancing Script",
     "file": "DancingScript-Regular.ttf"
   },
@@ -172,6 +212,10 @@
     "file": "Figtree-Bold.ttf"
   },
   {
+    "family": "Fira Sans",
+    "file": "FiraSans-SemiBold.ttf"
+  },
+  {
     "family": "Fjalla One",
     "file": "FjallaOne-Regular.ttf"
   },
@@ -182,6 +226,10 @@
   {
     "family": "Frijole",
     "file": "Frijole-Regular.ttf"
+  },
+  {
+    "family": "Fugaz One",
+    "file": "FugazOne-Regular.ttf"
   },
   {
     "family": "Germania One",
@@ -232,6 +280,10 @@
     "file": "Jost-Bold.ttf"
   },
   {
+    "family": "Jukebox",
+    "file": "Limelight-Regular.ttf"
+  },
+  {
     "family": "Kalam",
     "file": "Kalam-Regular.ttf"
   },
@@ -242,6 +294,10 @@
   {
     "family": "Kaushan Script",
     "file": "KaushanScript-Regular.ttf"
+  },
+  {
+    "family": "Knewave",
+    "file": "Knewave-Regular.ttf"
   },
   {
     "family": "Kosugi Maru",
@@ -264,8 +320,16 @@
     "file": "LilitaOne-Regular.ttf"
   },
   {
+    "family": "Limelight",
+    "file": "Limelight-Regular.ttf"
+  },
+  {
     "family": "Lobster",
     "file": "Lobster-Regular.ttf"
+  },
+  {
+    "family": "Lobster Two",
+    "file": "LobsterTwo-Bold.ttf"
   },
   {
     "family": "Londrina Solid",
@@ -292,6 +356,10 @@
     "file": "Merriweather-Regular.ttf"
   },
   {
+    "family": "Modak",
+    "file": "Modak-Regular.ttf"
+  },
+  {
     "family": "Monoton",
     "file": "Monoton-Regular.ttf"
   },
@@ -310,6 +378,10 @@
   {
     "family": "Nunito ExtraLight",
     "file": "Nunito-Regular.ttf"
+  },
+  {
+    "family": "Oleo Script",
+    "file": "OleoScript-Bold.ttf"
   },
   {
     "family": "Orbitron",
@@ -340,8 +412,16 @@
     "file": "PatrickHand-Regular.ttf"
   },
   {
+    "family": "Paytone One",
+    "file": "PaytoneOne-Regular.ttf"
+  },
+  {
     "family": "Permanent Marker",
     "file": "PermanentMarker-Regular.ttf"
+  },
+  {
+    "family": "Philosopher",
+    "file": "Philosopher-Bold.ttf"
   },
   {
     "family": "Pirata One",
@@ -372,6 +452,10 @@
     "file": "Poppins-Regular.ttf"
   },
   {
+    "family": "Populus",
+    "file": "PaytoneOne-Regular.ttf"
+  },
+  {
     "family": "Prata",
     "file": "Prata-Regular.ttf"
   },
@@ -392,6 +476,10 @@
     "file": "Raleway-Regular.ttf"
   },
   {
+    "family": "Rammetto One",
+    "file": "RammettoOne-Regular.ttf"
+  },
+  {
     "family": "Righteous",
     "file": "Righteous-Regular.ttf"
   },
@@ -404,6 +492,10 @@
     "file": "Rubik-Regular.ttf"
   },
   {
+    "family": "Rubik Mono One",
+    "file": "RubikMonoOne-Regular.ttf"
+  },
+  {
     "family": "Rubik Scribble",
     "file": "RubikScribble-Regular.ttf"
   },
@@ -412,8 +504,16 @@
     "file": "RussoOne-Regular.ttf"
   },
   {
+    "family": "Rye",
+    "file": "Rye-Regular.ttf"
+  },
+  {
     "family": "Sacramento",
     "file": "Sacramento-Regular.ttf"
+  },
+  {
+    "family": "Sans Serif",
+    "file": "FiraSans-SemiBold.ttf"
   },
   {
     "family": "Satisfy",
@@ -456,8 +556,16 @@
     "file": "Spectral-Regular.ttf"
   },
   {
+    "family": "Sriracha",
+    "file": "Sriracha-Regular.ttf"
+  },
+  {
     "family": "Staatliches",
     "file": "Staatliches-Regular.ttf"
+  },
+  {
+    "family": "Syncopate",
+    "file": "Syncopate-Bold.ttf"
   },
   {
     "family": "Syne",
@@ -496,12 +604,20 @@
     "file": "Urbanist-Bold.ttf"
   },
   {
+    "family": "Varela Round",
+    "file": "VarelaRound-Regular.ttf"
+  },
+  {
     "family": "VT323",
     "file": "VT323-Regular.ttf"
   },
   {
     "family": "Work Sans",
     "file": "WorkSans-Regular.ttf"
+  },
+  {
+    "family": "Yatra One",
+    "file": "YatraOne-Regular.ttf"
   },
   {
     "family": "Yellowtail",

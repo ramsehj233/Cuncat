@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.cherry-blossom"
+name = "Sakura Pink"
+kind = "filter"
+category = "Portrait"
+order = 11
+intensity = "amount"
+aliases = ["sakura", "cherry-blossom"]
+description = "Airy Japanese sakura portrait filter: pastel pink highlights, bright translucent skin and soft dreamy shadows."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

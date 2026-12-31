@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.jernih-pro"
+name = "Jernih HD"
+kind = "filter"
+category = "Everyday"
+order = 5
+intensity = "amount"
+aliases = ["jernih", "clear-hd"]
+description = "CapCut signature Clear HD boost: clean crisp daylight contrast, luminous whites and natural vivid color."
+
+[[param]]
+key = "amount"
+label = "Intensity"
+min = 0
+max = 100
+default = 80
+step = 1
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

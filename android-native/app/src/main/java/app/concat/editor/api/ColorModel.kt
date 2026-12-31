@@ -142,6 +142,7 @@ data class ColorGradeParams(
     val temperature: Double = 6500.0,
     val tint: Double = 0.0,
     val exposure: Double = 0.0,
+    val brightness: Double = 0.0,
     val contrast: Double = 0.0,
     val highlights: Double = 0.0,
     val shadows: Double = 0.0,
@@ -179,6 +180,7 @@ data class ColorGradeParams(
         put("temperature", temperature)
         put("tint", tint)
         put("exposure", exposure)
+        put("brightness", brightness)
         put("contrast", contrast)
         put("highlights", highlights)
         put("shadows", shadows)
@@ -218,6 +220,7 @@ data class ColorGradeParams(
             temperature = json.optDouble("temperature", 6500.0),
             tint = json.optDouble("tint", 0.0),
             exposure = json.optDouble("exposure", 0.0),
+            brightness = json.optDouble("brightness", 0.0),
             contrast = json.optDouble("contrast", 0.0),
             highlights = json.optDouble("highlights", 0.0),
             shadows = json.optDouble("shadows", 0.0),

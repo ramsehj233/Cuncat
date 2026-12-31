@@ -132,9 +132,12 @@ pub struct ColorGradeParams {
     /// Green-to-magenta tint (`-100..=100`).
     #[serde(default)]
     pub tint: f64,
-    /// Exposure in stops (`-3.0..=3.0` EV).
+    /// Exposure / Brilliance in stops (`-3.0..=3.0` EV).
     #[serde(default)]
     pub exposure: f64,
+    /// Display-space brightness lift (`-100..=100`).
+    #[serde(default)]
+    pub brightness: f64,
     /// Contrast (`-100..=100`).
     #[serde(default)]
     pub contrast: f64,
@@ -249,6 +252,7 @@ impl Default for ColorGradeParams {
             temperature: default_temperature(),
             tint: 0.0,
             exposure: 0.0,
+            brightness: 0.0,
             contrast: 0.0,
             highlights: 0.0,
             shadows: 0.0,
@@ -329,6 +333,7 @@ impl ColorGradeParams {
         set("temperature", self.temperature.clamp(2000.0, 11000.0));
         set("tint", self.tint.clamp(-100.0, 100.0));
         set("exposure", self.exposure.clamp(-3.0, 3.0));
+        set("brightness", self.brightness.clamp(-100.0, 100.0));
         set("contrast", self.contrast.clamp(-100.0, 100.0));
         set("highlights", self.highlights.clamp(-100.0, 100.0));
         set("shadows", self.shadows.clamp(-100.0, 100.0));
@@ -415,6 +420,7 @@ impl ColorGradeParams {
         out.temperature = get("temperature", 6500.0);
         out.tint = get("tint", 0.0);
         out.exposure = get("exposure", 0.0);
+        out.brightness = get("brightness", 0.0);
         out.contrast = get("contrast", 0.0);
         out.highlights = get("highlights", 0.0);
         out.shadows = get("shadows", 0.0);
@@ -904,7 +910,7 @@ pub fn compute_color_scopes(
             .zip(lift.iter())
             .zip(gain.iter().zip(off.iter()))
         {
-            let mut v = (*slot - 0.5) * con + 0.5;
+            let mut v = (*slot - 0.5) * con + 0.5 + g.brightness / 100.0 * 0.35;
             v += l_off * (1.0 - v.clamp(0.0, 1.0));
             v = v * g_mul + o_add;
             *slot = v.clamp(0.0, 1.0);

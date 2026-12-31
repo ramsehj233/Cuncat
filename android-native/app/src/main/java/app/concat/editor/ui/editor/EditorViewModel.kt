@@ -1807,6 +1807,75 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         }
     }
 
+    /** Deletes all transcript/caption text clips across all caption/text tracks in ONE undoable step. */
+    fun deleteAllCaptionTexts(onlyTrackId: String? = null) {
+        val view = _ui.value.view ?: return
+        val ids = if (onlyTrackId != null) {
+            view.clips.filter { it.trackId == onlyTrackId && it.kind == ClipKind.Text }.map { it.id }
+        } else {
+            view.clips.filter { it.kind == ClipKind.Text }.map { it.id }
+        }
+        if (ids.isEmpty()) return
+        if (_ui.value.selected in ids) _ui.update { it.copy(selected = null) }
+        change(t(R.string.captions_deleteAll)) {
+            val updated = apply(Commands.removeClips(ids, ripple = false))
+            say(t(R.string.captions_deletedAll, ids.size))
+            updated
+        }
+    }
+
+    /** Deletes a single caption/text segment clip in one undoable step. */
+    fun deleteCaptionSegment(clipId: String) {
+        if (_ui.value.selected == clipId) _ui.update { it.copy(selected = null) }
+        change(t(R.string.common_delete)) {
+            apply(Commands.removeClips(listOf(clipId), ripple = false))
+        }
+    }
+
+    /**
+     * Imports a locally cached online asset (`<project>/media/online/...`) and places it
+     * onto an audio track (SFX/Music) or overlay track (Green Screen/GIF) at the playhead.
+     * When [applyGreenScreen] is true, automatically enables green Chroma Key in one step.
+     */
+    fun addOnlineAsset(file: File, kind: OnlineMediaKind, title: String, applyGreenScreen: Boolean = false) {
+        change(title.ifBlank { t(R.string.online_title) }) {
+            app.media.setPaused(true)
+            try {
+                val afterImport = api.import(path, file.absolutePath)
+                val mediaId = afterImport.createdId
+                    ?: afterImport.media.firstOrNull { it.path == file.absolutePath || File(it.path).name == file.name }?.id
+                    ?: return@change afterImport
+                val bottom = kind == OnlineMediaKind.Audio
+                val lane = apply(Commands.addTrack(bottom = bottom))
+                val trackId = lane.createdId ?: if (bottom) lane.tracks.first().id else lane.tracks.last().id
+                var view = apply(Commands.addClip(mediaId, trackId, _ui.value.position, ripple = false))
+                val clipId = view.createdId
+                if (clipId != null) {
+                    if (applyGreenScreen && kind != OnlineMediaKind.Audio) {
+                        val chromaParams = JSONObject()
+                            .put("color", 120.0)
+                            .put("strength", 42.0)
+                            .put("shadows", 20.0)
+                            .put("feather", 18.0)
+                            .put("spill", 55.0)
+                        val chromaLink = JSONObject()
+                            .put("id", "concat.chroma-key")
+                            .put("enabled", true)
+                            .put("params", chromaParams)
+                        view = apply(Commands.setChain(clipId, "videoEffects", listOf(chromaLink)))
+                    }
+                    _ui.update { it.copy(selected = clipId) }
+                }
+                view
+            } finally {
+                app.media.setPaused(false)
+            }
+        }
+    }
+
+    /** Surfaces a short toast banner from child sheets (e.g. clipboard copy confirmation). */
+    fun notify(message: String) = say(message)
+
     /** Records a caption track's role ("source" or "translation") & language code, persisted inside the project folder & `.cuncat`. */
     fun recordCaptionTrackMeta(trackId: String, role: String, language: String?) {
         val cleanLang = language?.trim()?.takeIf { it.isNotEmpty() && !it.equals("auto", ignoreCase = true) }
@@ -1995,11 +2064,14 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
     }
 
     /** Normalized `(x, y, w, h)` bounding box inside the full-frame texture for a clip (tight block for Text/Shape, full `[0,0,1,1]` for media). */
-    private fun cornerPinBoxFor(clip: app.concat.editor.api.Clip): DoubleArray {
+    private fun cornerPinBoxFor(
+        clip: app.concat.editor.api.Clip,
+        boundsMap: Map<String, app.concat.editor.api.ClipBounds> = _ui.value.bounds,
+    ): DoubleArray {
         if (clip.kind != ClipKind.Text && clip.kind != ClipKind.Shape) {
             return doubleArrayOf(0.0, 0.0, 1.0, 1.0)
         }
-        val b = _ui.value.bounds[clip.id]
+        val b = boundsMap[clip.id]
         if (b != null && b.width > 0.02 && b.height > 0.02) {
             val bw = b.width.coerceIn(0.02, 1.5)
             val bh = b.height.coerceIn(0.02, 1.5)
@@ -2014,30 +2086,89 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         return doubleArrayOf(0.5 - bw * 0.5, 0.5 - bh * 0.5, bw, bh)
     }
 
-    private fun buildCornerPinChain(clip: app.concat.editor.api.Clip, pin: CornerPinState): List<JSONObject> {
+    private fun buildCornerPinJson(
+        clip: app.concat.editor.api.Clip,
+        pin: CornerPinState,
+        boundsMap: Map<String, app.concat.editor.api.ClipBounds> = _ui.value.bounds,
+    ): JSONObject? {
+        if (!pin.enabled || pin.isIdentity) return null
+        val isMedia = clip.kind != ClipKind.Text && clip.kind != ClipKind.Shape
+        val lo = if (isMedia) 0.0 else -1.0
+        val hi = if (isMedia) 1.0 else 2.0
+        val box = cornerPinBoxFor(clip, boundsMap)
+        return JSONObject()
+            .put("id", "concat.corner-pin")
+            .put("enabled", true)
+            .put(
+                "params",
+                JSONObject()
+                    .put("tl_x", pin.tlX.toDouble().coerceIn(lo, hi))
+                    .put("tl_y", pin.tlY.toDouble().coerceIn(lo, hi))
+                    .put("tr_x", pin.trX.toDouble().coerceIn(lo, hi))
+                    .put("tr_y", pin.trY.toDouble().coerceIn(lo, hi))
+                    .put("br_x", pin.brX.toDouble().coerceIn(lo, hi))
+                    .put("br_y", pin.brY.toDouble().coerceIn(lo, hi))
+                    .put("bl_x", pin.blX.toDouble().coerceIn(lo, hi))
+                    .put("bl_y", pin.blY.toDouble().coerceIn(lo, hi))
+                    .put("box_x", box[0])
+                    .put("box_y", box[1])
+                    .put("box_w", box[2])
+                    .put("box_h", box[3]),
+            )
+    }
+
+    private fun buildPerspective3dJson(
+        pitch: Double,
+        yaw: Double,
+        roll: Double,
+        depth: Double,
+        zoom: Double,
+    ): JSONObject? {
+        val identity = kotlin.math.abs(pitch) < 0.1 &&
+            kotlin.math.abs(yaw) < 0.1 &&
+            kotlin.math.abs(roll) < 0.1 &&
+            kotlin.math.abs(zoom - 100.0) < 0.5
+        if (identity) return null
+        return JSONObject()
+            .put("id", "concat.perspective-3d")
+            .put("enabled", true)
+            .put(
+                "params",
+                JSONObject()
+                    .put("pitch", pitch.coerceIn(-65.0, 65.0))
+                    .put("yaw", yaw.coerceIn(-65.0, 65.0))
+                    .put("roll", roll.coerceIn(-45.0, 45.0))
+                    .put("depth", depth.coerceIn(0.0, 100.0))
+                    .put("zoom", zoom.coerceIn(50.0, 180.0)),
+            )
+    }
+
+    private fun buildCornerPinChain(
+        clip: app.concat.editor.api.Clip,
+        pin: CornerPinState,
+        boundsMap: Map<String, app.concat.editor.api.ClipBounds> = _ui.value.bounds,
+    ): List<JSONObject> {
         val kept = clip.videoEffects.filterNot { it.id == "concat.corner-pin" }.map { it.raw }.toMutableList()
-        if (pin.enabled && !pin.isIdentity) {
-            val box = cornerPinBoxFor(clip)
-            kept += JSONObject()
-                .put("id", "concat.corner-pin")
-                .put("enabled", true)
-                .put(
-                    "params",
-                    JSONObject()
-                        .put("tl_x", pin.tlX.toDouble().coerceIn(-1.0, 2.0))
-                        .put("tl_y", pin.tlY.toDouble().coerceIn(-1.0, 2.0))
-                        .put("tr_x", pin.trX.toDouble().coerceIn(-1.0, 2.0))
-                        .put("tr_y", pin.trY.toDouble().coerceIn(-1.0, 2.0))
-                        .put("br_x", pin.brX.toDouble().coerceIn(-1.0, 2.0))
-                        .put("br_y", pin.brY.toDouble().coerceIn(-1.0, 2.0))
-                        .put("bl_x", pin.blX.toDouble().coerceIn(-1.0, 2.0))
-                        .put("bl_y", pin.blY.toDouble().coerceIn(-1.0, 2.0))
-                        .put("box_x", box[0])
-                        .put("box_y", box[1])
-                        .put("box_w", box[2])
-                        .put("box_h", box[3]),
-                )
-        }
+        buildCornerPinJson(clip, pin, boundsMap)?.let { kept += it }
+        return kept
+    }
+
+    private fun buildFullPerspectiveChain(
+        clip: app.concat.editor.api.Clip,
+        pin: CornerPinState,
+        pitch: Double,
+        yaw: Double,
+        roll: Double,
+        depth: Double,
+        zoom: Double,
+        boundsMap: Map<String, app.concat.editor.api.ClipBounds>,
+    ): List<JSONObject> {
+        val kept = clip.videoEffects
+            .filterNot { it.id == "concat.corner-pin" || it.id == "concat.perspective-3d" }
+            .map { it.raw }
+            .toMutableList()
+        buildCornerPinJson(clip, pin, boundsMap)?.let { kept += it }
+        buildPerspective3dJson(pitch, yaw, roll, depth, zoom)?.let { kept += it }
         return kept
     }
 
@@ -2047,7 +2178,7 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         liveChains.trySend(Triple(clip.id, "videoEffects", buildCornerPinChain(clip, pin)))
     }
 
-    /** Commits PixelLab 4-Point Corner Pin perspective (also syncs sibling auto-captions on the same caption lane). */
+    /** Commits PixelLab 4-Point Corner Pin perspective (refreshes bounds and syncs sibling auto-captions on the same lane). */
     fun setClipCornerPin(pin: CornerPinState) {
         val view = _ui.value.view ?: return
         val clip = selectedClip() ?: return
@@ -2057,55 +2188,119 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
         } else {
             listOf(clip)
         }
-        val commands = targets.map { target ->
-            Commands.setChain(target.id, "videoEffects", buildCornerPinChain(target, pin))
-        }
         change(t(R.string.textPanel_perspective)) {
+            val freshBounds = if (clip.kind == ClipKind.Text || clip.kind == ClipKind.Shape) {
+                runCatching { api.bounds(path) }.getOrDefault(_ui.value.bounds).also { b ->
+                    _ui.update { it.copy(bounds = b) }
+                }
+            } else {
+                _ui.value.bounds
+            }
+            val commands = targets.map { target ->
+                Commands.setChain(target.id, "videoEffects", buildCornerPinChain(target, pin, freshBounds))
+            }
             apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
         }
     }
 
-    /** Applies the current 4-point corner pin perspective to EVERY text clip on the timeline in one click. */
-    fun applyCornerPinToAllText(pin: CornerPinState) {
+    /**
+     * Applies BOTH 4-point corner pin AND 3D perspective (Pitch/Yaw/Roll/Depth/Zoom)
+     * in exact synchronization to every clip of [kind] (`Text`, `Image`, `Video`, or `Shape`),
+     * refreshing live title bounds first so every clip warps identically with zero drift or clipping.
+     */
+    fun applyPerspectiveToAll(
+        kind: ClipKind,
+        pin: CornerPinState,
+        pitch: Double,
+        yaw: Double,
+        roll: Double,
+        depth: Double,
+        zoom: Double,
+    ) {
         val view = _ui.value.view ?: return
-        val textClips = view.clips.filter { it.kind == ClipKind.Text }
-        if (textClips.isEmpty()) {
-            say(t(R.string.phoneText_noTextClips))
+        val targets = view.clips.filter { it.kind == kind }
+        if (targets.isEmpty()) {
+            say(
+                when (kind) {
+                    ClipKind.Text -> t(R.string.phoneText_noTextClips)
+                    ClipKind.Image -> t(R.string.perspective_noImageClips)
+                    else -> t(R.string.phoneText_noTextClips)
+                },
+            )
             return
         }
-        val commands = textClips.map { target ->
-            Commands.setChain(target.id, "videoEffects", buildCornerPinChain(target, pin))
+        val title = when (kind) {
+            ClipKind.Text -> t(R.string.textPanel_perspectiveApplyAll)
+            ClipKind.Image -> t(R.string.perspective_applyAllImages)
+            else -> t(R.string.perspective_applyAllClips)
         }
-        change(t(R.string.textPanel_perspectiveApplyAll)) {
+        change(title) {
+            val freshBounds = if (kind == ClipKind.Text || kind == ClipKind.Shape) {
+                runCatching { api.bounds(path) }.getOrDefault(_ui.value.bounds).also { b ->
+                    _ui.update { it.copy(bounds = b) }
+                }
+            } else {
+                _ui.value.bounds
+            }
+            val commands = targets.map { target ->
+                Commands.setChain(
+                    target.id,
+                    "videoEffects",
+                    buildFullPerspectiveChain(target, pin, pitch, yaw, roll, depth, zoom, freshBounds),
+                )
+            }
             val updated = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
-            say(t(R.string.textPanel_perspectiveAppliedAll, textClips.size))
+            val msg = when (kind) {
+                ClipKind.Text -> t(R.string.textPanel_perspectiveAppliedAll, targets.size)
+                ClipKind.Image -> t(R.string.perspective_appliedAllImages, targets.size)
+                else -> t(R.string.perspective_appliedAllClips, targets.size)
+            }
+            say(msg)
             updated
         }
     }
 
-    /** Applies or removes the 3D projective perspective shader (`concat.perspective-3d`) on the selected clip (text/overlay/video). */
+    /** Applies current 4-point corner pin & active 3D perspective to EVERY text clip on the timeline in sync. */
+    fun applyCornerPinToAllText(
+        pin: CornerPinState,
+        pitch: Double? = null,
+        yaw: Double? = null,
+        roll: Double? = null,
+        depth: Double? = null,
+        zoom: Double? = null,
+    ) {
+        val pfx = selectedClip()?.videoEffects?.firstOrNull { it.id == "concat.perspective-3d" && it.enabled }
+        applyPerspectiveToAll(
+            kind = ClipKind.Text,
+            pin = pin,
+            pitch = pitch ?: pfx?.params?.get("pitch") ?: 0.0,
+            yaw = yaw ?: pfx?.params?.get("yaw") ?: 0.0,
+            roll = roll ?: pfx?.params?.get("roll") ?: 0.0,
+            depth = depth ?: pfx?.params?.get("depth") ?: 55.0,
+            zoom = zoom ?: pfx?.params?.get("zoom") ?: 100.0,
+        )
+    }
+
+    /** Applies or removes the 3D projective perspective shader (`concat.perspective-3d`) on the selected clip (syncing sibling auto-captions on the same lane). */
     fun setClipPerspective(pitch: Double, yaw: Double, roll: Double, depth: Double, zoom: Double) {
+        val curView = _ui.value.view ?: return
         val clip = selectedClip() ?: return
-        val identity = kotlin.math.abs(pitch) < 0.1 && kotlin.math.abs(yaw) < 0.1 && kotlin.math.abs(roll) < 0.1 && kotlin.math.abs(zoom - 100.0) < 0.5
-        val kept = clip.videoEffects.filterNot { it.id == "concat.perspective-3d" }.map { it.raw }.toMutableList()
-        if (!identity) {
-            kept += JSONObject()
-                .put("id", "concat.perspective-3d")
-                .put("enabled", true)
-                .put(
-                    "params",
-                    JSONObject()
-                        .put("pitch", pitch.coerceIn(-65.0, 65.0))
-                        .put("yaw", yaw.coerceIn(-65.0, 65.0))
-                        .put("roll", roll.coerceIn(-45.0, 45.0))
-                        .put("depth", depth.coerceIn(0.0, 100.0))
-                        .put("zoom", zoom.coerceIn(50.0, 180.0)),
-                )
+        val lane = curView.tracks.firstOrNull { it.id == clip.trackId }
+        val targets = if (lane?.captions != null) {
+            curView.clips.filter { it.trackId == lane.id && it.kind == ClipKind.Text }
+        } else {
+            listOf(clip)
+        }
+        val p3d = buildPerspective3dJson(pitch, yaw, roll, depth, zoom)
+        val commands = targets.map { target ->
+            val kept = target.videoEffects.filterNot { it.id == "concat.perspective-3d" }.map { it.raw }.toMutableList()
+            if (p3d != null) kept += JSONObject(p3d.toString())
+            Commands.setChain(target.id, "videoEffects", kept)
         }
         viewModelScope.launch {
             edits.withLock {
                 try {
-                    val view = apply(Commands.setChain(clip.id, "videoEffects", kept))
+                    val view = apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
                     withContext(Dispatchers.IO) { preview?.refresh() }
                     _ui.update { ui ->
                         ui.copy(
@@ -2710,6 +2905,56 @@ class EditorViewModel(application: Application, val path: String) : AndroidViewM
 
     fun resetColorGrade() {
         updateColorGrade(ColorGradeParams())
+    }
+
+    /**
+     * Applies ALL 18 Color Studio adjustment parameters (including 8-band HSL, Curves,
+     * 3-Way Color Wheels, LUT, and basic/finishing knobs) to every video/image clip on
+     * the main track in one undoable batch.
+     */
+    fun applyColorGradeToAllClips(params: ColorGradeParams) {
+        val selected = selectedClip() ?: return
+        _ui.update { it.copy(colorGrade = params) }
+        viewModelScope.launch {
+            edits.withLock {
+                _ui.update { it.copy(busy = true) }
+                try {
+                    // Persist full grade onto selected clip first so we get the canonical shader JSON link.
+                    val fresh = api.colorSetGrade(path, selected.id, params)
+                    val colorLink = fresh.clip(selected.id)?.videoEffects
+                        ?.firstOrNull { it.id == "concat.color-studio" }
+                        ?.raw
+                    val mainTrackId = fresh.tracks.getOrNull(mainTrackIndex(fresh))?.id
+                    val targets = fresh.clips.filter { clip ->
+                        (clip.kind == ClipKind.Video || clip.kind == ClipKind.Image) &&
+                            (mainTrackId == null || clip.trackId == mainTrackId) &&
+                            clip.id != selected.id
+                    }
+                    val finalView = if (colorLink != null && targets.isNotEmpty()) {
+                        val commands = targets.map { clip ->
+                            val kept = clip.videoEffects
+                                .filterNot { it.id == "concat.color-studio" }
+                                .map { JSONObject(it.raw.toString()) }
+                            Commands.setChain(clip.id, "videoEffects", listOf(JSONObject(colorLink.toString())) + kept)
+                        }
+                        apply(if (commands.size == 1) commands[0] else Commands.batch(commands))
+                    } else {
+                        fresh
+                    }
+                    withContext(Dispatchers.IO) { preview?.refresh() }
+                    _ui.update { it.copy(view = finalView, saveState = SaveState.Unsaved) }
+                    saveSoon()
+                    say(t(R.string.colorStudio_appliedToAll, targets.size + 1))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(TAG, "applyColorGradeToAllClips failed", error)
+                    say(error.message ?: t(R.string.colorStudio_failed))
+                } finally {
+                    _ui.update { it.copy(busy = false) }
+                }
+            }
+        }
     }
 
     private fun copyUriToColorDir(uri: Uri, prefix: String, fallbackExt: String): File {

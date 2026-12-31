@@ -520,13 +520,14 @@ fun CaptionsSheet(
     val view = editorUi.view
     val sound: List<Clip> = view?.clips?.filter { it.kind.hasSound } ?: emptyList()
 
-    // Identify all caption tracks in timeline order (every track with `captions != null`,
-    // plus any text-only track if it has multiple timed caption segments).
+    // Identify all caption/text tracks in timeline order (caption lanes first, then any text track)
+    // so the Transcript Editor (Daftar Teks) works seamlessly for both auto-captions and manual text.
     val captionTracks: List<Track> = remember(view?.tracks, view?.clips) {
         val v = view ?: return@remember emptyList()
-        v.tracks.filter { track ->
-            track.captions != null && v.clips.any { it.trackId == track.id && it.kind == ClipKind.Text }
+        val withText = v.tracks.filter { track ->
+            v.clips.any { it.trackId == track.id && it.kind == ClipKind.Text }
         }
+        withText.sortedByDescending { it.captions != null }
     }
 
     var editingTemplateTrackId by remember { mutableStateOf<String?>(null) }
@@ -718,6 +719,8 @@ fun CaptionsSheet(
                             editor.select(clip.id)
                         },
                         onEditText = editor::updateCaptionSegmentText,
+                        onDeleteSegment = editor::deleteCaptionSegment,
+                        onDeleteAll = { editor.deleteAllCaptionTexts(onlyTrackId = null) },
                         onEditTemplate = { trackId -> editingTemplateTrackId = trackId },
                         onTranslateTrack = { trackId -> translatingTrackId = trackId },
                         onUndo = editor::undo,
@@ -983,6 +986,8 @@ private fun TranscriptEditorView(
     onSelectTrack: (String) -> Unit,
     onScrubTo: (Clip) -> Unit,
     onEditText: (String, String) -> Unit,
+    onDeleteSegment: (String) -> Unit,
+    onDeleteAll: () -> Unit,
     onEditTemplate: (String) -> Unit,
     onTranslateTrack: (String) -> Unit,
     onUndo: () -> Unit,
@@ -1035,7 +1040,7 @@ private fun TranscriptEditorView(
             }
         }
 
-        // Per-track action bar: Edit Template, Translate to New Track, Undo/Redo
+        // Per-track action bar: Edit Template, Translate to New Track, 1-Tap Delete All, Undo/Redo
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1049,12 +1054,12 @@ private fun TranscriptEditorView(
                     .background(ConcatColors.raised)
                     .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.sm))
                     .clickable { onEditTemplate(activeTrack.id) }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
                 ConcatIcon(ConcatIcons.TextMark, tint = ConcatColors.accent, size = 14.dp)
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     stringResource(R.string.captions_editTemplate),
                     style = ConcatType.caption,
@@ -1071,12 +1076,12 @@ private fun TranscriptEditorView(
                     .background(ConcatColors.accentSoft)
                     .border(1.dp, ConcatColors.accent, RoundedCornerShape(Radii.sm))
                     .clickable { onTranslateTrack(activeTrack.id) }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
                 ConcatIcon(ConcatIcons.Sparkle, tint = ConcatColors.accent, size = 14.dp)
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     stringResource(R.string.captions_translateButton),
                     style = ConcatType.caption,
@@ -1084,6 +1089,31 @@ private fun TranscriptEditorView(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(Radii.sm))
+                    .background(ConcatColors.raised)
+                    .border(1.dp, ConcatColors.danger.copy(alpha = 0.65f), RoundedCornerShape(Radii.sm))
+                    .clickable(onClick = onDeleteAll)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ConcatIcon(
+                    ConcatIcons.Trash,
+                    tint = ConcatColors.danger,
+                    size = 14.dp,
+                    label = stringResource(R.string.captions_deleteAll),
+                )
+                Text(
+                    stringResource(R.string.captions_deleteAllShort),
+                    style = ConcatType.caption,
+                    color = ConcatColors.danger,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
             Box(
@@ -1130,6 +1160,7 @@ private fun TranscriptEditorView(
                     active = isCurrent,
                     onJump = { onScrubTo(clip) },
                     onCommit = { updated -> onEditText(clip.id, updated) },
+                    onDelete = { onDeleteSegment(clip.id) },
                 )
             }
         }
@@ -1142,6 +1173,7 @@ private fun TranscriptSegmentRow(
     active: Boolean,
     onJump: () -> Unit,
     onCommit: (String) -> Unit,
+    onDelete: () -> Unit,
 ) {
     val committed = clip.text?.optString("content").orEmpty().ifBlank { clip.name }
     var draft by remember(clip.id, committed) { mutableStateOf(committed) }
@@ -1194,15 +1226,31 @@ private fun TranscriptSegmentRow(
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
-            if (dirty) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (dirty) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ConcatColors.accent)
+                            .clickable { onCommit(draft.trim()) }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        ConcatIcon(ConcatIcons.Check, tint = ConcatColors.onAccent, size = 12.dp)
+                    }
+                }
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(ConcatColors.accent)
-                        .clickable { onCommit(draft.trim()) }
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                        .background(ConcatColors.well)
+                        .clickable(onClick = onDelete)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                 ) {
-                    ConcatIcon(ConcatIcons.Check, tint = ConcatColors.onAccent, size = 12.dp)
+                    ConcatIcon(
+                        ConcatIcons.Trash,
+                        tint = ConcatColors.fgDim,
+                        size = 12.dp,
+                        label = stringResource(R.string.common_delete),
+                    )
                 }
             }
         }

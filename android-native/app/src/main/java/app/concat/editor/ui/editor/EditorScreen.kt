@@ -120,10 +120,10 @@ import org.json.JSONObject
 private enum class Menu { Root, Audio, Text }
 
 /** A tool's options, open above the toolbar. */
-private enum class Panel { Speed, Volume, VocalIsolation, Splice, Opacity, Fade, Crop, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
+private enum class Panel { Speed, Volume, VocalIsolation, Splice, Opacity, Fade, Crop, Perspective, Mask, Stabilize, Cutout, Animation, Keyframe, ColorStudio, StockOverlay, OnlineAssets, TextNew, TextEdit, Effects, Filters, Transitions, Aspect, Background, Captions, Speech, Voiceover, Stickers, Cover }
 
 /** The panels that belong to the selected clip, closed when it is let go. */
-private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.VocalIsolation, Panel.Splice, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
+private val CLIP_PANELS = setOf(Panel.Speed, Panel.Volume, Panel.VocalIsolation, Panel.Splice, Panel.Opacity, Panel.Fade, Panel.Crop, Panel.Perspective, Panel.Mask, Panel.Stabilize, Panel.Cutout, Panel.Animation, Panel.Keyframe, Panel.ColorStudio, Panel.TextEdit)
 
 /** One tool of the bottom toolbar. */
 private class Tool(val icon: ImageVector, val label: String, val enabled: Boolean = true, val active: Boolean = false, val onClick: () -> Unit)
@@ -182,9 +182,14 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
     var inlineEdit by remember { mutableStateOf<String?>(null) }
     var perspectiveEditing by remember { mutableStateOf(false) }
     var perspectiveSnapshot by remember { mutableStateOf<CornerPinState?>(null) }
+    LaunchedEffect(ui.selected) {
+        perspectiveEditing = false
+        perspectiveSnapshot = null
+    }
     var translatingClipId by remember { mutableStateOf<String?>(null) }
     var captionsTranslateShortcut by remember { mutableStateOf(false) }
     var captionsOpenNonce by remember { mutableIntStateOf(0) }
+    var onlineCategory by remember { mutableStateOf(OnlineCategory.Sfx) }
 
     // Pause when the app is covered; save when it is no longer seen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -628,6 +633,26 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 Panel.Opacity -> selected?.let { OpacityPanel(it, model::setOpacity, close) }
                                 Panel.Fade -> selected?.let { FadePanel(it, model::setFades, close) }
                                 Panel.Crop -> selected?.let { CropPanel(it, { patch -> model.setLook(R.string.clipInspector_crop, patch) }, close) }
+                                Panel.Perspective -> selected?.takeIf { it.kind == ClipKind.Image || it.kind == ClipKind.Video || it.kind == ClipKind.Shape }?.let { clip ->
+                                    ImagePerspectivePanel(
+                                        clip = clip,
+                                        perspectiveEditing = perspectiveEditing,
+                                        onTogglePerspectiveOverlay = { on ->
+                                            if (on) perspectiveSnapshot = CornerPinState.fromClip(clip)
+                                            perspectiveEditing = on
+                                        },
+                                        onCornerPin = model::setClipCornerPin,
+                                        onPerspective = model::setClipPerspective,
+                                        onApplyAll = { pin, pitch, yaw, roll, depth, zoom ->
+                                            model.applyPerspectiveToAll(clip.kind, pin, pitch, yaw, roll, depth, zoom)
+                                        },
+                                        onClose = {
+                                            perspectiveEditing = false
+                                            perspectiveSnapshot = null
+                                            close()
+                                        },
+                                    )
+                                }
                                 Panel.Mask -> selected?.let {
                                     MaskPanel(
                                         clip = it,
@@ -661,6 +686,13 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                     onPickStock = model::addStockOverlay,
                                     onClose = close,
                                 )
+                                Panel.OnlineAssets -> OnlineAssetBrowserPanel(
+                                    projectPath = path,
+                                    initialCategory = onlineCategory,
+                                    onAddAsset = model::addOnlineAsset,
+                                    onMessage = model::notify,
+                                    onClose = close,
+                                )
                                 Panel.ColorStudio -> selected?.let { clip ->
                                     LaunchedEffect(clip.id) { model.loadColorStudio() }
                                     ColorStudioPanel(
@@ -669,6 +701,8 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                         presets = ui.colorPresets,
                                         busy = ui.colorBusy,
                                         onUpdate = model::updateColorGrade,
+                                        onApplyAllClips = model::applyColorGradeToAllClips,
+                                        onOpenFilters = { panel = Panel.Filters },
                                         onPickReference = {
                                             pickColorRef.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         },
@@ -699,7 +733,9 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                                 perspectiveEditing = on
                                             },
                                             onCornerPin = model::setClipCornerPin,
-                                            onApplyCornerPinAll = model::applyCornerPinToAllText,
+                                            onApplyCornerPinAll = { pin, pitch, yaw, roll, depth, zoom ->
+                                                model.applyCornerPinToAllText(pin, pitch, yaw, roll, depth, zoom)
+                                            },
                                             onOpenTranslate = clip?.let { c -> { translatingClipId = c.id } },
                                             onClose = {
                                                 perspectiveEditing = false
@@ -767,6 +803,10 @@ fun EditorScreen(path: String, session: Int, onClosed: () -> Unit, startTool: St
                                 captionsTranslateShortcut = true
                                 captionsOpenNonce++
                                 panel = Panel.Captions
+                            },
+                            openOnlineAssets = { cat ->
+                                onlineCategory = cat
+                                panel = Panel.OnlineAssets
                             },
                             setMenu = { menu = it },
                             deselect = {
@@ -1114,6 +1154,7 @@ private fun Toolbar(tools: List<Tool>, key: String) {
 private class ToolActions(
     val openPanel: (Panel) -> Unit,
     val openTranslateCaptions: () -> Unit,
+    val openOnlineAssets: (OnlineCategory) -> Unit,
     val setMenu: (Menu) -> Unit,
     val deselect: () -> Unit,
     val addMedia: () -> Unit,
@@ -1145,6 +1186,9 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
                 Tool(ConcatIcons.TextMark, stringResource(R.string.common_text)) { a.setMenu(Menu.Text) },
                 Tool(ConcatIcons.Sticker, stringResource(R.string.mediaPane_stickers), active = panel == Panel.Stickers, onClick = open(Panel.Stickers)),
                 Tool(ConcatIcons.Image, stringResource(R.string.phoneEditor_overlay), onClick = a.addOverlay),
+                Tool(ConcatIcons.Search, stringResource(R.string.online_toolbarShort), active = panel == Panel.OnlineAssets) {
+                    a.openOnlineAssets(OnlineCategory.Sfx)
+                },
                 Tool(ConcatIcons.Sparkle, stringResource(R.string.common_effects), active = panel == Panel.Effects) {
                     if (a.view?.clips?.isNotEmpty() == true) {
                         a.selectMain()
@@ -1180,6 +1224,9 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
             Menu.Audio -> listOf(
                 Tool(ConcatIcons.ChevronLeft, "") { a.setMenu(Menu.Root) },
                 Tool(ConcatIcons.Import, stringResource(R.string.sounds_sounds), onClick = a.addAudio),
+                Tool(ConcatIcons.Search, stringResource(R.string.online_audioShort), active = panel == Panel.OnlineAssets) {
+                    a.openOnlineAssets(OnlineCategory.Sfx)
+                },
                 Tool(
                     ConcatIcons.Music,
                     stringResource(R.string.studio_detachAudio),
@@ -1269,6 +1316,10 @@ private fun toolsFor(selected: Clip?, menu: Menu, mainTrackId: String?, panel: P
         if (picture) add(Tool(ConcatIcons.FlipH, stringResource(R.string.motion_flip), active = selected.flipH, onClick = m::flip))
         if (selected.placeable) add(Tool(ConcatIcons.Wand, stringResource(R.string.phoneClipLook_animation), active = panel == Panel.Animation, onClick = open(Panel.Animation)))
         if (picture) add(Tool(ConcatIcons.Frame, stringResource(R.string.clipInspector_crop), active = panel == Panel.Crop, onClick = open(Panel.Crop)))
+        if (picture || selected.kind == ClipKind.Shape) {
+            val hasPerspective = selected.videoEffects.any { (it.id == "concat.corner-pin" || it.id == "concat.perspective-3d") && it.enabled }
+            add(Tool(ConcatIcons.Angle, stringResource(R.string.textPanel_perspective), active = panel == Panel.Perspective || hasPerspective, onClick = open(Panel.Perspective)))
+        }
         if (picture) add(Tool(ConcatIcons.MaskCircle, stringResource(R.string.mask_title), active = panel == Panel.Mask || selected.masks.isNotEmpty(), onClick = open(Panel.Mask)))
         if (picture) {
             val cutoutActive = panel == Panel.Cutout || selected.cutout != null || selected.videoEffects.any { it.id == "concat.chroma-key" && it.enabled }

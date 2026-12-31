@@ -23,14 +23,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -55,9 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,10 +79,7 @@ import app.concat.editor.api.HslChannel
 import app.concat.editor.api.WheelGrade
 import app.concat.editor.ui.components.AccentButton
 import app.concat.editor.ui.components.ChoiceChip
-import app.concat.editor.ui.components.ConcatIcon
 import app.concat.editor.ui.components.GhostButton
-import app.concat.editor.ui.components.IconAction
-import app.concat.editor.ui.components.ToolPanel
 import app.concat.editor.ui.components.ValueSlider
 import app.concat.editor.ui.icons.ConcatIcons
 import app.concat.editor.ui.theme.ConcatColors
@@ -90,23 +96,47 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class ColorTab(val labelRes: Int) {
-    Match(R.string.colorStudio_tabMatch),
-    Basic(R.string.colorStudio_tabBasic),
-    Wheels(R.string.colorStudio_tabWheels),
-    Curves(R.string.colorStudio_tabCurves),
-    Hsl(R.string.colorStudio_tabHsl),
-    Creative(R.string.colorStudio_tabCreative),
+/** Top-level CapCut-style Color Studio tabs. */
+private enum class CapCutColorTab(val labelRes: Int) {
+    Preset(R.string.colorStudio_tabPreset),
+    Filter(R.string.mediaPane_filters),
+    Adjust(R.string.common_adjust),
+    Quality(R.string.colorStudio_tabQuality),
 }
 
-private enum class CurveChannel(val labelRes: Int, val tint: Color, val hueCurve: Boolean) {
-    Rgb(R.string.colorStudio_curveRgb, Color(0xFFF2F5FA), false),
-    Red(R.string.colorStudio_hslRed, Color(0xFFFF5252), false),
-    Green(R.string.colorStudio_hslGreen, Color(0xFF4CE08A), false),
-    Blue(R.string.colorStudio_hslBlue, Color(0xFF4DA6FF), false),
-    HueVsSat(R.string.colorStudio_curveHueSat, Color(0xFFFFB74D), true),
-    HueVsHue(R.string.colorStudio_curveHueHue, Color(0xFFCE93D8), true),
-    HueVsLuma(R.string.colorStudio_curveHueLuma, Color(0xFF80DEEA), true),
+/** Sub-tabs inside "Sesuaikan" (Adjust): Pintar (Auto Enhance & Color Match) vs Sesuaikan (Manual 18-param). */
+private enum class AdjustSubTab(val labelRes: Int) {
+    Smart(R.string.colorStudio_subSmart),
+    Manual(R.string.common_adjust),
+}
+
+/** All 18 CapCut adjustment tools in exact order. */
+private enum class AdjustParam(val labelRes: Int, val icon: ImageVector) {
+    Brightness(R.string.colorStudio_brightness, ConcatIcons.Sun),
+    Contrast(R.string.colorStudio_contrast, ConcatIcons.Sliders),
+    Saturation(R.string.colorStudio_saturation, ConcatIcons.Pipette),
+    Brilliance(R.string.colorStudio_brilliance, ConcatIcons.Sparkle),
+    Sharpen(R.string.colorStudio_sharpen, ConcatIcons.Fit),
+    Clarity(R.string.colorStudio_clarity, ConcatIcons.Eye),
+    Hsl(R.string.colorStudio_tabHsl, ConcatIcons.Filter),
+    Curves(R.string.colorStudio_curvesCapCut, ConcatIcons.Curves),
+    Wheels(R.string.colorStudio_wheelsCapCut, ConcatIcons.Transition),
+    Highlights(R.string.colorStudio_highlights, ConcatIcons.Sun),
+    Shadows(R.string.colorStudio_shadows, ConcatIcons.Moon),
+    Blacks(R.string.colorStudio_blacks, ConcatIcons.MaskCircle),
+    Whites(R.string.colorStudio_whites, ConcatIcons.Maximize),
+    Temperature(R.string.colorStudio_temperature, ConcatIcons.Wand),
+    Tint(R.string.colorStudio_tint, ConcatIcons.Brush),
+    Fade(R.string.colorStudio_fadeCapCut, ConcatIcons.EyeOff),
+    Vignette(R.string.colorStudio_vignette, ConcatIcons.Frame),
+    Grain(R.string.colorStudio_grain, ConcatIcons.Sparkle),
+}
+
+private enum class CurveChannel(val labelRes: Int, val tint: Color) {
+    Rgb(R.string.colorStudio_curveWhite, Color(0xFFF4F6FA)),
+    Red(R.string.colorStudio_hslRed, Color(0xFFFF5252)),
+    Green(R.string.colorStudio_hslGreen, Color(0xFF4CE08A)),
+    Blue(R.string.colorStudio_hslBlue, Color(0xFF4DA6FF)),
 }
 
 private data class HslBandMeta(val index: Int, val labelRes: Int, val swatch: Color)
@@ -122,9 +152,59 @@ private val HSL_BANDS = listOf(
     HslBandMeta(7, R.string.colorStudio_hslMagenta, Color(0xFFD81B60)),
 )
 
+private data class BuiltInColorPreset(
+    val id: String,
+    val nameRes: Int,
+    val accent: Color,
+    val params: ColorGradeParams,
+)
+
+private val BUILTIN_PRESETS = listOf(
+    BuiltInColorPreset(
+        "auto-hdr",
+        R.string.colorStudio_presetHdr,
+        Color(0xFF00E5FF),
+        ColorGradeParams(brightness = 6.0, contrast = 18.0, saturation = 16.0, exposure = 0.15, sharpen = 24.0, clarity = 22.0, highlights = -18.0, shadows = 24.0),
+    ),
+    BuiltInColorPreset(
+        "teal-orange",
+        R.string.colorStudio_presetTealOrange,
+        Color(0xFFFF7B00),
+        ColorGradeParams(temperature = 7100.0, contrast = 22.0, saturation = 14.0, lift = WheelGrade(r = -0.18, g = 0.06, b = 0.22, luma = -0.05), gain = WheelGrade(r = 0.20, g = 0.08, b = -0.16, luma = 0.04), vignetteAmount = -24.0),
+    ),
+    BuiltInColorPreset(
+        "fuji-clean",
+        R.string.colorStudio_presetFuji,
+        Color(0xFF4CE08A),
+        ColorGradeParams(temperature = 6200.0, tint = -8.0, brightness = 4.0, contrast = 10.0, saturation = 8.0, shadows = 12.0, fadedFilm = 12.0, filmGrain = 10.0),
+    ),
+    BuiltInColorPreset(
+        "warm-cinema",
+        R.string.colorStudio_presetWarmCinema,
+        Color(0xFFF6C453),
+        ColorGradeParams(temperature = 7600.0, contrast = 16.0, highlights = -14.0, shadows = 8.0, fadedFilm = 14.0, vignetteAmount = -28.0, filmGrain = 14.0),
+    ),
+    BuiltInColorPreset(
+        "moody-dark",
+        R.string.colorStudio_presetMoodyDark,
+        Color(0xFF7B8FA1),
+        ColorGradeParams(brightness = -10.0, contrast = 26.0, saturation = -24.0, blacks = -20.0, highlights = -16.0, clarity = 18.0, vignetteAmount = -35.0),
+    ),
+    BuiltInColorPreset(
+        "classic-bw",
+        R.string.colorStudio_presetMono,
+        Color(0xFFE0E0E0),
+        ColorGradeParams(saturation = -100.0, contrast = 32.0, clarity = 20.0, blacks = -14.0, whites = 14.0, filmGrain = 18.0, vignetteAmount = -22.0),
+    ),
+)
+
 /**
- * Professional Lumetri + DaVinci Resolve Color Grading & Color Match Studio panel.
- * All grading renders in one single branchless WGSL shader (`concat.color-studio`).
+ * CapCut-style Color Studio / Sesuaikan panel:
+ * - Main tab bar: Preset | Filter | Sesuaikan | Kualitas video + top-right Check (✓)
+ * - Inside Sesuaikan: Pintar (Auto Enhance & Color Match) | Sesuaikan (Manual)
+ * - Horizontal LazyRow of 18 dark circular icon buttons with 1 focused control above
+ * - Bottom "Terapkan ke semua" button copying all 18 parameters to every main-track clip (undoable)
+ * All 18 parameters render in ONE single branchless WGSL pass (`concat.color-studio`).
  */
 @Composable
 fun ColorStudioPanel(
@@ -133,6 +213,8 @@ fun ColorStudioPanel(
     presets: List<ColorPreset>,
     busy: Boolean,
     onUpdate: (ColorGradeParams) -> Unit,
+    onApplyAllClips: (ColorGradeParams) -> Unit,
+    onOpenFilters: () -> Unit,
     onPickReference: () -> Unit,
     onApplyMatch: (strength: Double, skinProtect: Boolean) -> Unit,
     onPickLut: () -> Unit,
@@ -143,9 +225,11 @@ fun ColorStudioPanel(
     onReset: () -> Unit,
     onClose: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(ColorTab.Match) }
+    var mainTab by remember { mutableStateOf(CapCutColorTab.Adjust) }
+    var adjustSub by remember { mutableStateOf(AdjustSubTab.Manual) }
+    var activeParam by remember { mutableStateOf(AdjustParam.Brightness) }
     var showScopes by remember { mutableStateOf(false) }
-    var scopeMode by remember { mutableIntStateOf(0) } // 0 = Histogram, 1 = Waveform
+    var scopeMode by remember { mutableIntStateOf(0) }
     var draft by remember(grade) { mutableStateOf(grade) }
     var savingPreset by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
@@ -161,32 +245,65 @@ fun ColorStudioPanel(
 
     val splitOn = draft.splitCompare in 0.005..0.995
 
-    ToolPanel(
-        title = stringResource(R.string.colorStudio_title),
-        onClose = onClose,
-        actions = {
-            IconAction(
-                icon = ConcatIcons.Meter,
-                label = stringResource(R.string.colorStudio_scopes),
-                onClick = {
-                    showScopes = !showScopes
-                    if (showScopes) onRefreshScopes()
-                },
-                tint = if (showScopes) ConcatColors.accent else ConcatColors.fgMuted,
-                size = 18.dp,
-                box = 34.dp,
-            )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
+            .background(ConcatColors.panel)
+            .border(1.dp, ConcatColors.line, RoundedCornerShape(topStart = Radii.xl, topEnd = Radii.xl))
+            .navigationBarsPadding(),
+    ) {
+        // ── Main Tab Row: Preset | Filter | Sesuaikan | Kualitas video + Check (✓) ──
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.sm, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (tab in CapCutColorTab.entries) {
+                    val selected = mainTab == tab
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(Radii.sm))
+                            .clickable { mainTab = tab }
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            style = ConcatType.label,
+                            color = if (selected) ConcatColors.fg else ConcatColors.fgMuted,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier
+                                .width(24.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (selected) ConcatColors.accent else Color.Transparent),
+                        )
+                    }
+                }
+            }
+            // Quick Before/After toggle pill
             Box(
                 Modifier
-                    .padding(horizontal = 2.dp)
-                    .height(26.dp)
+                    .padding(end = 6.dp)
+                    .height(28.dp)
                     .clip(RoundedCornerShape(Radii.sm))
                     .background(if (splitOn) ConcatColors.accentSoft else ConcatColors.raised)
                     .border(1.dp, if (splitOn) ConcatColors.accent else ConcatColors.line, RoundedCornerShape(Radii.sm))
-                    .clickable {
-                        commit(draft.copy(splitCompare = if (splitOn) 0.0 else 0.5))
-                    }
-                    .padding(horizontal = 8.dp),
+                    .clickable { commit(draft.copy(splitCompare = if (splitOn) 0.0 else 0.5)) }
+                    .padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -195,115 +312,218 @@ fun ColorStudioPanel(
                     color = if (splitOn) ConcatColors.accent else ConcatColors.fgMuted,
                 )
             }
-            IconAction(
-                icon = ConcatIcons.Reset,
-                label = stringResource(R.string.phoneCommon_reset),
-                onClick = {
-                    draft = ColorGradeParams()
-                    onReset()
-                },
-                tint = ConcatColors.fgMuted,
-                size = 18.dp,
-                box = 34.dp,
-            )
-        },
-        padding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
-    ) {
-        if (showScopes) {
-            ColorScopesCard(
-                scopes = scopes,
-                mode = scopeMode,
-                onMode = { scopeMode = it },
-                onRefresh = onRefreshScopes,
-            )
-        }
-
-        // 6 Horizontal Navigation Tabs
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        ) {
-            for (t in ColorTab.entries) {
-                ChoiceChip(
-                    text = stringResource(t.labelRes),
-                    selected = tab == t,
-                    onClick = { tab = t },
+            // Top-right Check (✓) button to save & close
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(ConcatColors.accent)
+                    .clickable {
+                        onUpdate(draft)
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ConcatIcons.Check,
+                    contentDescription = stringResource(R.string.phoneCommon_done),
+                    tint = ConcatColors.onAccent,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
 
-        when (tab) {
-            ColorTab.Match -> ColorMatchTab(
-                draft = draft,
-                busy = busy,
-                onPickReference = onPickReference,
-                onStrengthChange = { draft = draft.copy(matchStrength = it) },
-                onStrengthDone = {
-                    if (!draft.refImagePath.isNullOrBlank()) {
-                        onApplyMatch(draft.matchStrength, draft.skinProtect)
-                    } else {
-                        commit(draft)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ConcatColors.line))
+
+        // ── Tab Content Body ──
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            when (mainTab) {
+                CapCutColorTab.Preset -> ColorPresetTab(
+                    presets = presets,
+                    onApplyBuiltIn = { commit(it) },
+                    onApplyUser = { onApplyPreset(it) },
+                    onDeleteUser = onDeletePreset,
+                    onSaveClick = {
+                        presetName = ""
+                        savingPreset = true
+                    },
+                )
+                CapCutColorTab.Filter -> ColorFilterTab(
+                    draft = draft,
+                    onDraft = { draft = it },
+                    onCommit = ::commit,
+                    onPickLut = onPickLut,
+                    onOpenFilters = onOpenFilters,
+                )
+                CapCutColorTab.Adjust -> {
+                    // Sub-tabs: Pintar | Sesuaikan
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(Radii.md))
+                            .background(ConcatColors.raised)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (sub in AdjustSubTab.entries) {
+                            val active = adjustSub == sub
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(Radii.sm))
+                                    .background(if (active) ConcatColors.panel else Color.Transparent)
+                                    .border(1.dp, if (active) ConcatColors.accent else Color.Transparent, RoundedCornerShape(Radii.sm))
+                                    .clickable { adjustSub = sub },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    stringResource(sub.labelRes),
+                                    style = ConcatType.caption,
+                                    color = if (active) ConcatColors.accent else ConcatColors.fgMuted,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
                     }
-                },
-                onSkinProtectChange = { on ->
-                    val next = draft.copy(skinProtect = on)
-                    draft = next
-                    if (!next.refImagePath.isNullOrBlank()) {
-                        onApplyMatch(next.matchStrength, on)
+
+                    if (adjustSub == AdjustSubTab.Smart) {
+                        SmartEnhanceAndMatchView(
+                            draft = draft,
+                            busy = busy,
+                            onApplySmart = ::commit,
+                            onPickReference = onPickReference,
+                            onStrengthChange = { draft = draft.copy(matchStrength = it) },
+                            onStrengthDone = {
+                                if (!draft.refImagePath.isNullOrBlank()) {
+                                    onApplyMatch(draft.matchStrength, draft.skinProtect)
+                                } else {
+                                    commit(draft)
+                                }
+                            },
+                            onSkinProtectChange = { on ->
+                                val next = draft.copy(skinProtect = on)
+                                draft = next
+                                if (!next.refImagePath.isNullOrBlank()) {
+                                    onApplyMatch(next.matchStrength, on)
+                                } else {
+                                    onUpdate(next)
+                                }
+                            },
+                            onApplyMatch = { onApplyMatch(draft.matchStrength, draft.skinProtect) },
+                        )
                     } else {
-                        onUpdate(next)
+                        // Single focused active parameter control above the 18-icon LazyRow
+                        FocusedParamControl(
+                            param = activeParam,
+                            draft = draft,
+                            onDraft = { draft = it },
+                            onCommit = ::commit,
+                        )
+
+                        // CapCut horizontal circular icon row (all 18 parameters in exact order)
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                        ) {
+                            items(AdjustParam.entries, key = { it.name }) { param ->
+                                val selected = activeParam == param
+                                val modified = isParamModified(param, draft)
+                                CircularParamItem(
+                                    label = stringResource(param.labelRes),
+                                    icon = param.icon,
+                                    selected = selected,
+                                    modified = modified,
+                                    onClick = { activeParam = param },
+                                )
+                            }
+                        }
                     }
-                },
-                onSplitToggle = { on ->
-                    commit(draft.copy(splitCompare = if (on) 0.5 else 0.0))
-                },
-                onApplyMatch = { onApplyMatch(draft.matchStrength, draft.skinProtect) },
-                onReset = {
-                    draft = ColorGradeParams()
-                    onReset()
-                },
-            )
+                }
+                CapCutColorTab.Quality -> VideoQualityTab(
+                    draft = draft,
+                    scopes = scopes,
+                    showScopes = showScopes,
+                    scopeMode = scopeMode,
+                    onToggleScopes = {
+                        showScopes = !showScopes
+                        if (showScopes) onRefreshScopes()
+                    },
+                    onScopeMode = { scopeMode = it },
+                    onRefreshScopes = onRefreshScopes,
+                    onDraft = { draft = it },
+                    onCommit = ::commit,
+                )
+            }
 
-            ColorTab.Basic -> BasicCorrectionTab(
-                draft = draft,
-                onDraft = { draft = it },
-                onCommit = { commit(draft) },
-            )
-
-            ColorTab.Wheels -> ColorWheelsTab(
-                draft = draft,
-                onDraft = { draft = it },
-                onCommit = { commit(it) },
-            )
-
-            ColorTab.Curves -> CurvesTab(
-                draft = draft,
-                onCommit = ::commit,
-            )
-
-            ColorTab.Hsl -> HslSecondaryTab(
-                draft = draft,
-                onDraft = { draft = it },
-                onCommit = ::commit,
-            )
-
-            ColorTab.Creative -> CreativeTab(
-                draft = draft,
-                presets = presets,
-                onDraft = { draft = it },
-                onCommit = ::commit,
-                onPickLut = onPickLut,
-                onClearLut = { commit(draft.copy(lutPath = null)) },
-                onOpenSavePreset = {
-                    presetName = ""
-                    savingPreset = true
-                },
-                onApplyPreset = { preset ->
-                    draft = preset.params
-                    onApplyPreset(preset)
-                },
-                onDeletePreset = onDeletePreset,
-            )
+            // ── Bottom Bar: Reset + Terapkan ke semua klip (main track) ──
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                Row(
+                    Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(Radii.md))
+                        .background(ConcatColors.raised)
+                        .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                        .clickable {
+                            draft = ColorGradeParams()
+                            onReset()
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = ConcatIcons.Reset,
+                        contentDescription = stringResource(R.string.phoneCommon_reset),
+                        tint = ConcatColors.fgMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.phoneCommon_reset),
+                        style = ConcatType.caption,
+                        color = ConcatColors.fg,
+                    )
+                }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(Radii.md))
+                        .background(ConcatColors.accentSoft)
+                        .border(1.dp, ConcatColors.accent, RoundedCornerShape(Radii.md))
+                        .clickable(enabled = !busy) { onApplyAllClips(draft) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = ConcatIcons.Copy,
+                        contentDescription = null,
+                        tint = ConcatColors.accent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.colorStudio_applyAllClips),
+                        style = ConcatType.label,
+                        color = ConcatColors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 
@@ -316,18 +536,18 @@ fun ColorStudioPanel(
                 OutlinedTextField(
                     value = presetName,
                     onValueChange = { presetName = it },
+                    placeholder = { Text(stringResource(R.string.colorStudio_presetPlaceholder)) },
                     singleLine = true,
-                    label = { Text(stringResource(R.string.colorStudio_presetName)) },
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = presetName.isNotBlank(),
                     onClick = {
-                        onSavePreset(presetName.trim())
+                        onSavePreset(presetName)
                         savingPreset = false
                     },
-                ) { Text(stringResource(R.string.studio_save), color = ConcatColors.accent) }
+                    enabled = presetName.isNotBlank(),
+                ) { Text(stringResource(R.string.common_save)) }
             },
             dismissButton = {
                 TextButton(onClick = { savingPreset = false }) { Text(stringResource(R.string.common_cancel)) }
@@ -336,284 +556,576 @@ fun ColorStudioPanel(
     }
 }
 
-// ── Tab 1: Color Match ───────────────────────────────────────────────────────────────────────────
-
 @Composable
-private fun ColorMatchTab(
-    draft: ColorGradeParams,
-    busy: Boolean,
-    onPickReference: () -> Unit,
-    onStrengthChange: (Double) -> Unit,
-    onStrengthDone: () -> Unit,
-    onSkinProtectChange: (Boolean) -> Unit,
-    onSplitToggle: (Boolean) -> Unit,
-    onApplyMatch: () -> Unit,
-    onReset: () -> Unit,
+private fun CircularParamItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modified: Boolean,
+    onClick: () -> Unit,
 ) {
-    val refPath = draft.refImagePath
-    var thumb by remember(refPath) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(refPath) {
-        thumb = if (refPath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) { decodeThumbnailSafe(refPath, 240) }
-        }
-    }
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radii.lg))
-            .background(ConcatColors.raised)
-            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.lg))
-            .padding(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    Column(
+        modifier = Modifier
+            .width(58.dp)
+            .clip(RoundedCornerShape(Radii.sm))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
-            Modifier
-                .size(width = 88.dp, height = 62.dp)
-                .clip(RoundedCornerShape(Radii.md))
-                .background(ConcatColors.page)
-                .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.md))
-                .clickable(onClick = onPickReference),
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(if (selected) ConcatColors.accentSoft else ConcatColors.raised)
+                .border(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) ConcatColors.accent else ConcatColors.lineStrong,
+                    shape = CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            val bmp = thumb
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) ConcatColors.accent else Color.White,
+                modifier = Modifier.size(21.dp),
+            )
+            if (modified) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(ConcatColors.accent),
                 )
-            } else {
-                ConcatIcon(ConcatIcons.Image, tint = ConcatColors.fgDim, size = 24.dp)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                if (refPath.isNullOrBlank()) stringResource(R.string.colorStudio_noReference)
-                else File(refPath).name,
-                style = ConcatType.label,
-                color = ConcatColors.fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            GhostButton(
-                text = stringResource(R.string.colorStudio_pickRef),
-                icon = ConcatIcons.Image,
-                height = 34.dp,
-                onClick = onPickReference,
-            )
-        }
-    }
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        AccentButton(
-            text = if (busy) stringResource(R.string.colorStudio_matching) else stringResource(R.string.colorStudio_applyMatch),
-            icon = if (busy) null else ConcatIcons.Pipette,
-            enabled = !busy && !refPath.isNullOrBlank(),
-            height = 38.dp,
-            modifier = Modifier.weight(1f),
-            onClick = onApplyMatch,
+        Text(
+            text = label,
+            style = ConcatType.caption.copy(fontSize = 10.sp),
+            color = if (selected) ConcatColors.accent else ConcatColors.fgMuted,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
-        GhostButton(
-            text = stringResource(R.string.phoneCommon_reset),
-            icon = ConcatIcons.Reset,
-            enabled = !busy,
-            height = 38.dp,
-            onClick = onReset,
-        )
-    }
-
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_matchStrength),
-        value = (draft.matchStrength * 100.0).toFloat(),
-        range = 0f..100f,
-        describe = { "${it.roundToInt()}%" },
-        onChange = { onStrengthChange(it / 100.0) },
-        onDone = onStrengthDone,
-    )
-
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.colorStudio_skinProtect), style = ConcatType.label, color = ConcatColors.fg)
-            Text(stringResource(R.string.colorStudio_skinProtectHint), style = ConcatType.caption, color = ConcatColors.fgDim)
-        }
-        Switch(checked = draft.skinProtect, onCheckedChange = onSkinProtectChange)
-    }
-
-    val splitActive = draft.splitCompare in 0.005..0.995
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.colorStudio_splitCompare), style = ConcatType.label, color = ConcatColors.fg)
-            Text(stringResource(R.string.colorStudio_splitCompareHint), style = ConcatType.caption, color = ConcatColors.fgDim)
-        }
-        Switch(checked = splitActive, onCheckedChange = onSplitToggle)
     }
 }
 
-// ── Tab 2: Basic Correction (12 Lumetri Controls) ────────────────────────────────────────────────
-
-@Composable
-private fun BasicCorrectionTab(
-    draft: ColorGradeParams,
-    onDraft: (ColorGradeParams) -> Unit,
-    onCommit: () -> Unit,
-) {
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_temperature),
-        value = draft.temperature.toFloat(),
-        range = 2000f..11000f,
-        describe = { "${it.roundToInt()} K" },
-        onChange = { onDraft(draft.copy(temperature = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_tint),
-        value = draft.tint.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(tint = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_exposure),
-        value = draft.exposure.toFloat(),
-        range = -3f..3f,
-        describe = { String.format(Locale.US, "%+.2f EV", it) },
-        onChange = { onDraft(draft.copy(exposure = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_contrast),
-        value = draft.contrast.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(contrast = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_highlights),
-        value = draft.highlights.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(highlights = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_shadows),
-        value = draft.shadows.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(shadows = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_whites),
-        value = draft.whites.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(whites = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_blacks),
-        value = draft.blacks.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(blacks = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_saturation),
-        value = draft.saturation.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(saturation = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_vibrance),
-        value = draft.vibrance.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(vibrance = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_clarity),
-        value = draft.clarity.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(clarity = it.toDouble())) },
-        onDone = onCommit,
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_dehaze),
-        value = draft.dehaze.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(dehaze = it.toDouble())) },
-        onDone = onCommit,
-    )
+private fun isParamModified(param: AdjustParam, g: ColorGradeParams): Boolean = when (param) {
+    AdjustParam.Brightness -> abs(g.brightness) > 0.4
+    AdjustParam.Contrast -> abs(g.contrast) > 0.4
+    AdjustParam.Saturation -> abs(g.saturation) > 0.4
+    AdjustParam.Brilliance -> abs(g.exposure) > 0.02
+    AdjustParam.Sharpen -> g.sharpen > 0.4
+    AdjustParam.Clarity -> abs(g.clarity) > 0.4
+    AdjustParam.Hsl -> (0..7).any { idx ->
+        val c = g.hsl.channel(idx)
+        abs(c.hue) > 0.4 || abs(c.saturation) > 0.4 || abs(c.luminance) > 0.4
+    }
+    AdjustParam.Curves -> g.curveRgb.size >= 2 || g.curveR.size >= 2 || g.curveG.size >= 2 || g.curveB.size >= 2
+    AdjustParam.Wheels -> wheelChanged(g.lift) || wheelChanged(g.gamma) || wheelChanged(g.gain)
+    AdjustParam.Highlights -> abs(g.highlights) > 0.4
+    AdjustParam.Shadows -> abs(g.shadows) > 0.4
+    AdjustParam.Blacks -> abs(g.blacks) > 0.4
+    AdjustParam.Whites -> abs(g.whites) > 0.4
+    AdjustParam.Temperature -> abs(g.temperature - 6500.0) > 25.0
+    AdjustParam.Tint -> abs(g.tint) > 0.4
+    AdjustParam.Fade -> g.fadedFilm > 0.4
+    AdjustParam.Vignette -> abs(g.vignetteAmount) > 0.4
+    AdjustParam.Grain -> g.filmGrain > 0.4
 }
 
-// ── Tab 3: 4 Interactive DaVinci Color Wheels ────────────────────────────────────────────────────
+private fun wheelChanged(w: WheelGrade): Boolean =
+    abs(w.r) > 0.01 || abs(w.g) > 0.01 || abs(w.b) > 0.01 || abs(w.luma) > 0.01
 
+/** Focused single-parameter control displayed above the horizontal circular icon strip. */
 @Composable
-private fun ColorWheelsTab(
+private fun FocusedParamControl(
+    param: AdjustParam,
     draft: ColorGradeParams,
     onDraft: (ColorGradeParams) -> Unit,
     onCommit: (ColorGradeParams) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            ColorWheelCard(
-                title = stringResource(R.string.colorStudio_wheelLift),
-                wheel = draft.lift,
-                modifier = Modifier.weight(1f),
-                onDraft = { onDraft(draft.copy(lift = it)) },
-                onCommit = { onCommit(draft.copy(lift = it)) },
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radii.md))
+            .background(ConcatColors.raised)
+            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when (param) {
+            AdjustParam.Brightness -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_brightness),
+                value = draft.brightness.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(brightness = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(brightness = 0.0)) },
             )
-            ColorWheelCard(
-                title = stringResource(R.string.colorStudio_wheelGamma),
-                wheel = draft.gamma,
-                modifier = Modifier.weight(1f),
-                onDraft = { onDraft(draft.copy(gamma = it)) },
-                onCommit = { onCommit(draft.copy(gamma = it)) },
+            AdjustParam.Contrast -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_contrast),
+                value = draft.contrast.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(contrast = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(contrast = 0.0)) },
             )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            ColorWheelCard(
-                title = stringResource(R.string.colorStudio_wheelGain),
-                wheel = draft.gain,
-                modifier = Modifier.weight(1f),
-                onDraft = { onDraft(draft.copy(gain = it)) },
-                onCommit = { onCommit(draft.copy(gain = it)) },
+            AdjustParam.Saturation -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_saturation),
+                value = draft.saturation.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(saturation = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(saturation = 0.0)) },
             )
-            ColorWheelCard(
-                title = stringResource(R.string.colorStudio_wheelOffset),
-                wheel = draft.offset,
-                modifier = Modifier.weight(1f),
-                onDraft = { onDraft(draft.copy(offset = it)) },
-                onCommit = { onCommit(draft.copy(offset = it)) },
+            AdjustParam.Brilliance -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_brilliance),
+                value = draft.exposure.toFloat(),
+                range = -3f..3f,
+                display = { String.format(Locale.US, "%+.2f EV", it) },
+                onValue = { onDraft(draft.copy(exposure = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(exposure = 0.0)) },
+            )
+            AdjustParam.Sharpen -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_sharpen),
+                value = draft.sharpen.toFloat(),
+                range = 0f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(sharpen = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(sharpen = 0.0)) },
+            )
+            AdjustParam.Clarity -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_clarity),
+                value = draft.clarity.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(clarity = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(clarity = 0.0)) },
+            )
+            AdjustParam.Hsl -> HslMixerControl(draft, onDraft, onCommit)
+            AdjustParam.Curves -> CurvesControl(draft, onCommit)
+            AdjustParam.Wheels -> ColorWheels3WayControl(draft, onDraft, onCommit)
+            AdjustParam.Highlights -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_highlights),
+                value = draft.highlights.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(highlights = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(highlights = 0.0)) },
+            )
+            AdjustParam.Shadows -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_shadows),
+                value = draft.shadows.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(shadows = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(shadows = 0.0)) },
+            )
+            AdjustParam.Blacks -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_blacks),
+                value = draft.blacks.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(blacks = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(blacks = 0.0)) },
+            )
+            AdjustParam.Whites -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_whites),
+                value = draft.whites.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(whites = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(whites = 0.0)) },
+            )
+            AdjustParam.Temperature -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_temperature),
+                value = draft.temperature.toFloat(),
+                range = 2000f..11000f,
+                display = { "${it.roundToInt()}K" },
+                onValue = { onDraft(draft.copy(temperature = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(temperature = 6500.0)) },
+            )
+            AdjustParam.Tint -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_tint),
+                value = draft.tint.toFloat(),
+                range = -100f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(tint = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(tint = 0.0)) },
+            )
+            AdjustParam.Fade -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_fadeCapCut),
+                value = draft.fadedFilm.toFloat(),
+                range = 0f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(fadedFilm = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(fadedFilm = 0.0)) },
+            )
+            AdjustParam.Vignette -> {
+                SingleSliderControl(
+                    label = stringResource(R.string.colorStudio_vignette),
+                    value = draft.vignetteAmount.toFloat(),
+                    range = -100f..100f,
+                    display = { "${it.roundToInt()}" },
+                    onValue = { onDraft(draft.copy(vignetteAmount = it.toDouble())) },
+                    onDone = { onCommit(draft) },
+                    onReset = { onCommit(draft.copy(vignetteAmount = 0.0, vignetteFeather = 50.0)) },
+                )
+                ValueSlider(
+                    label = stringResource(R.string.colorStudio_vignetteFeather),
+                    value = draft.vignetteFeather.toFloat(),
+                    range = 0f..100f,
+                    describe = { "${it.roundToInt()}%" },
+                    onChange = { onDraft(draft.copy(vignetteFeather = it.toDouble())) },
+                    onDone = { onCommit(draft) },
+                )
+            }
+            AdjustParam.Grain -> SingleSliderControl(
+                label = stringResource(R.string.colorStudio_grain),
+                value = draft.filmGrain.toFloat(),
+                range = 0f..100f,
+                display = { "${it.roundToInt()}" },
+                onValue = { onDraft(draft.copy(filmGrain = it.toDouble())) },
+                onDone = { onCommit(draft) },
+                onReset = { onCommit(draft.copy(filmGrain = 0.0)) },
             )
         }
     }
 }
 
 @Composable
-private fun ColorWheelCard(
+private fun SingleSliderControl(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    display: (Float) -> String,
+    onValue: (Float) -> Unit,
+    onDone: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = ConcatType.label, color = ConcatColors.fg, modifier = Modifier.weight(1f))
+        Text(display(value), style = ConcatType.label, color = ConcatColors.accent, modifier = Modifier.padding(end = 8.dp))
+        SmallResetPill(onReset)
+    }
+    Slider(
+        value = value.coerceIn(range.start, range.endInclusive),
+        onValueChange = onValue,
+        onValueChangeFinished = onDone,
+        valueRange = range,
+        colors = SliderDefaults.colors(
+            thumbColor = ConcatColors.fgHot,
+            activeTrackColor = ConcatColors.accent,
+            inactiveTrackColor = ConcatColors.fieldActive,
+        ),
+        modifier = Modifier.fillMaxWidth().height(32.dp),
+    )
+}
+
+@Composable
+private fun SmallResetPill(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(Radii.sm))
+            .background(ConcatColors.panel)
+            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.sm))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = ConcatIcons.Reset,
+            contentDescription = stringResource(R.string.phoneCommon_reset),
+            tint = ConcatColors.fgMuted,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(stringResource(R.string.phoneCommon_reset), style = ConcatType.badge, color = ConcatColors.fgMuted)
+    }
+}
+
+// ── Param 7: 8-Color HSL Secondary ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun HslMixerControl(
+    draft: ColorGradeParams,
+    onDraft: (ColorGradeParams) -> Unit,
+    onCommit: (ColorGradeParams) -> Unit,
+) {
+    var selectedBand by remember { mutableIntStateOf(0) }
+    val active = draft.hsl.channel(selectedBand)
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (band in HSL_BANDS) {
+                val chosen = selectedBand == band.index
+                val ch = draft.hsl.channel(band.index)
+                val touched = abs(ch.hue) > 0.4 || abs(ch.saturation) > 0.4 || abs(ch.luminance) > 0.4
+                Box(
+                    Modifier
+                        .size(if (chosen) 30.dp else 24.dp)
+                        .clip(CircleShape)
+                        .background(band.swatch)
+                        .border(
+                            width = if (chosen) 2.5.dp else if (touched) 1.5.dp else 1.dp,
+                            color = if (chosen) Color.White else if (touched) ConcatColors.accent else ConcatColors.lineStrong,
+                            shape = CircleShape,
+                        )
+                        .clickable { selectedBand = band.index },
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        SmallResetPill {
+            onCommit(draft.copy(hsl = draft.hsl.withChannel(selectedBand, HslChannel())))
+        }
+    }
+
+    ValueSlider(
+        label = stringResource(R.string.colorStudio_hslHue),
+        value = active.hue.toFloat(),
+        range = -100f..100f,
+        describe = { "${it.roundToInt()}" },
+        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(hue = it.toDouble())))) },
+        onDone = { onCommit(draft) },
+    )
+    ValueSlider(
+        label = stringResource(R.string.colorStudio_saturation),
+        value = active.saturation.toFloat(),
+        range = -100f..100f,
+        describe = { "${it.roundToInt()}" },
+        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(saturation = it.toDouble())))) },
+        onDone = { onCommit(draft) },
+    )
+    ValueSlider(
+        label = stringResource(R.string.colorStudio_hslLuminance),
+        value = active.luminance.toFloat(),
+        range = -100f..100f,
+        describe = { "${it.roundToInt()}" },
+        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(luminance = it.toDouble())))) },
+        onDone = { onCommit(draft) },
+    )
+}
+
+// ── Param 8: Interactive RGB Curves (White, Red, Green, Blue) ──────────────────────────────────────
+
+@Composable
+private fun CurvesControl(
+    draft: ColorGradeParams,
+    onCommit: (ColorGradeParams) -> Unit,
+) {
+    var channel by remember { mutableStateOf(CurveChannel.Rgb) }
+
+    fun pointsFor(c: CurveChannel, g: ColorGradeParams): List<CurvePoint> = when (c) {
+        CurveChannel.Rgb -> g.curveRgb
+        CurveChannel.Red -> g.curveR
+        CurveChannel.Green -> g.curveG
+        CurveChannel.Blue -> g.curveB
+    }
+
+    fun withPoints(c: CurveChannel, g: ColorGradeParams, pts: List<CurvePoint>): ColorGradeParams = when (c) {
+        CurveChannel.Rgb -> g.copy(curveRgb = pts)
+        CurveChannel.Red -> g.copy(curveR = pts)
+        CurveChannel.Green -> g.copy(curveG = pts)
+        CurveChannel.Blue -> g.copy(curveB = pts)
+    }
+
+    val stored = pointsFor(channel, draft)
+    val defaultPts = remember { listOf(CurvePoint(0.0, 0.0), CurvePoint(0.5, 0.5), CurvePoint(1.0, 1.0)) }
+    var livePts by remember(channel, stored) {
+        mutableStateOf(if (stored.size >= 2) stored.sortedBy { it.x } else defaultPts)
+    }
+    val curChannel by rememberUpdatedState(channel)
+    val curDraft by rememberUpdatedState(draft)
+    val curCommit by rememberUpdatedState(onCommit)
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (c in CurveChannel.entries) {
+                val active = channel == c
+                Box(
+                    Modifier
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(Radii.sm))
+                        .background(if (active) ConcatColors.panel else Color.Transparent)
+                        .border(1.dp, if (active) c.tint else ConcatColors.line, RoundedCornerShape(Radii.sm))
+                        .clickable { channel = c }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(c.tint))
+                        Text(stringResource(c.labelRes), style = ConcatType.badge, color = if (active) c.tint else ConcatColors.fgMuted)
+                    }
+                }
+            }
+        }
+        SmallResetPill {
+            livePts = defaultPts
+            onCommit(withPoints(channel, draft, emptyList()))
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .clip(RoundedCornerShape(Radii.md))
+            .background(Color(0xFF0E1015))
+            .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.md))
+            .padding(8.dp),
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(channel) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val nx = (down.position.x / w).coerceIn(0f, 1f).toDouble()
+                        val ny = (1f - down.position.y / h).coerceIn(0f, 1f).toDouble()
+                        val hitPx = 24.dp.toPx()
+
+                        val working = livePts.toMutableList()
+                        var activeIdx = working.indices.minByOrNull { idx ->
+                            val pt = working[idx]
+                            hypot(pt.x.toFloat() * w - down.position.x, (1f - pt.y.toFloat()) * h - down.position.y)
+                        }?.takeIf { idx ->
+                            val pt = working[idx]
+                            hypot(pt.x.toFloat() * w - down.position.x, (1f - pt.y.toFloat()) * h - down.position.y) <= hitPx
+                        } ?: -1
+
+                        if (activeIdx < 0 && working.size < 7) {
+                            working.add(CurvePoint(nx, ny))
+                            working.sortBy { it.x }
+                            activeIdx = working.indexOfFirst { abs(it.x - nx) < 1e-6 && abs(it.y - ny) < 1e-6 }
+                            livePts = working.toList()
+                        }
+
+                        if (activeIdx >= 0) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.pressed } ?: break
+                                change.consume()
+                                val cx = (change.position.x / w).coerceIn(0f, 1f).toDouble()
+                                val cy = (1f - change.position.y / h).coerceIn(0f, 1f).toDouble()
+                                val pinnedX = when {
+                                    activeIdx == 0 -> cx.coerceIn(0.0, (working.getOrNull(1)?.x ?: 0.5) - 0.03)
+                                    activeIdx == working.lastIndex -> cx.coerceIn((working.getOrNull(activeIdx - 1)?.x ?: 0.5) + 0.03, 1.0)
+                                    else -> cx.coerceIn(working[activeIdx - 1].x + 0.03, working[activeIdx + 1].x - 0.03)
+                                }
+                                working[activeIdx] = CurvePoint(pinnedX, cy)
+                                livePts = working.toList()
+                            }
+                            curCommit(withPoints(curChannel, curDraft, livePts))
+                        }
+                    }
+                },
+        ) {
+            val w = size.width
+            val h = size.height
+            for (i in 1..3) {
+                val frac = i / 4f
+                drawLine(Color.White.copy(alpha = 0.08f), Offset(w * frac, 0f), Offset(w * frac, h), 1.dp.toPx())
+                drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * frac), Offset(w, h * frac), 1.dp.toPx())
+            }
+            drawLine(Color.White.copy(alpha = 0.22f), Offset(0f, h), Offset(w, 0f), 1.dp.toPx())
+            val path = Path()
+            val steps = 40
+            for (s in 0..steps) {
+                val x = s.toDouble() / steps
+                val y = sampleCurve(livePts, x)
+                val px = (x * w).toFloat()
+                val py = ((1.0 - y) * h).toFloat()
+                if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawPath(path, color = channel.tint, style = Stroke(width = 2.dp.toPx()))
+            for (pt in livePts) {
+                val c = Offset((pt.x * w).toFloat(), ((1.0 - pt.y) * h).toFloat())
+                drawCircle(Color(0xFF0E1015), 6.5.dp.toPx(), c)
+                drawCircle(channel.tint, 5.dp.toPx(), c)
+                drawCircle(Color.White, 2.dp.toPx(), c)
+            }
+        }
+    }
+}
+
+private fun sampleCurve(pts: List<CurvePoint>, x: Double): Double {
+    if (pts.isEmpty()) return x
+    if (x <= pts.first().x) return pts.first().y
+    if (x >= pts.last().x) return pts.last().y
+    for (i in 0 until pts.size - 1) {
+        val a = pts[i]
+        val b = pts[i + 1]
+        if (x <= b.x) {
+            val span = max(1e-6, b.x - a.x)
+            val t = ((x - a.x) / span).coerceIn(0.0, 1.0)
+            val s = t * t * (3.0 - 2.0 * t)
+            return (a.y + (b.y - a.y) * s).coerceIn(0.0, 1.0)
+        }
+    }
+    return pts.last().y
+}
+
+// ── Param 9: 3 Interactive Color Wheels (Bayangan / Midtone / Sorotan) ────────────────────────────
+
+@Composable
+private fun ColorWheels3WayControl(
+    draft: ColorGradeParams,
+    onDraft: (ColorGradeParams) -> Unit,
+    onCommit: (ColorGradeParams) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompactWheelCard(
+            title = stringResource(R.string.colorStudio_shadows),
+            wheel = draft.lift,
+            modifier = Modifier.weight(1f),
+            onDraft = { onDraft(draft.copy(lift = it)) },
+            onCommit = { onCommit(draft.copy(lift = it)) },
+        )
+        CompactWheelCard(
+            title = stringResource(R.string.colorStudio_midtonesCapCut),
+            wheel = draft.gamma,
+            modifier = Modifier.weight(1f),
+            onDraft = { onDraft(draft.copy(gamma = it)) },
+            onCommit = { onCommit(draft.copy(gamma = it)) },
+        )
+        CompactWheelCard(
+            title = stringResource(R.string.colorStudio_highlights),
+            wheel = draft.gain,
+            modifier = Modifier.weight(1f),
+            onDraft = { onDraft(draft.copy(gain = it)) },
+            onCommit = { onCommit(draft.copy(gain = it)) },
+        )
+    }
+}
+
+@Composable
+private fun CompactWheelCard(
     title: String,
     wheel: WheelGrade,
     modifier: Modifier,
@@ -623,33 +1135,36 @@ private fun ColorWheelCard(
     val curWheel by rememberUpdatedState(wheel)
     val curDraft by rememberUpdatedState(onDraft)
     val curCommit by rememberUpdatedState(onCommit)
-
     val (ux0, uy0) = rgbToWheelXy(wheel.r, wheel.g, wheel.b)
 
     Column(
         modifier
-            .clip(RoundedCornerShape(Radii.lg))
-            .background(ConcatColors.raised)
-            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.lg))
-            .padding(Spacing.sm),
+            .clip(RoundedCornerShape(Radii.md))
+            .background(ConcatColors.panel)
+            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+            .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = ConcatType.label, color = ConcatColors.fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconAction(
-                icon = ConcatIcons.Reset,
-                label = stringResource(R.string.phoneCommon_reset),
-                onClick = { curCommit(WheelGrade()) },
+            Text(
+                title,
+                style = ConcatType.badge,
+                color = ConcatColors.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = ConcatIcons.Reset,
+                contentDescription = stringResource(R.string.phoneCommon_reset),
                 tint = ConcatColors.fgDim,
-                size = 14.dp,
-                box = 24.dp,
+                modifier = Modifier.size(13.dp).clickable { curCommit(WheelGrade()) },
             )
         }
-
         Canvas(
             Modifier
-                .fillMaxWidth(0.86f)
+                .fillMaxWidth(0.92f)
                 .aspectRatio(1f)
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -657,7 +1172,7 @@ private fun ColorWheelCard(
                         down.consume()
                         val cx = size.width / 2f
                         val cy = size.height / 2f
-                        val radius = (min(size.width, size.height) / 2f - 8.dp.toPx()).coerceAtLeast(1f)
+                        val radius = (min(size.width, size.height) / 2f - 5.dp.toPx()).coerceAtLeast(1f)
 
                         fun updateAt(pos: Offset): WheelGrade {
                             var dx = (pos.x - cx) / radius
@@ -685,18 +1200,17 @@ private fun ColorWheelCard(
                 },
         ) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = (min(size.width, size.height) / 2f - 8.dp.toPx()).coerceAtLeast(1f)
-            // Hue ring + soft center desaturation matching exact RGB basis: 0°=R, 120°CW=B, 240°CW=G
+            val radius = (min(size.width, size.height) / 2f - 5.dp.toPx()).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.sweepGradient(
                     colors = listOf(
-                        Color(0xFFFF4040), // 0° Red
-                        Color(0xFFFF40D0), // 60° CW Magenta
-                        Color(0xFF4068FF), // 120° CW Blue
-                        Color(0xFF30E0F0), // 180° Cyan
-                        Color(0xFF40E060), // 240° CW Green
-                        Color(0xFFFFE040), // 300° CW Yellow
-                        Color(0xFFFF4040), // 360° Red
+                        Color(0xFFFF4040),
+                        Color(0xFFFF40D0),
+                        Color(0xFF4068FF),
+                        Color(0xFF30E0F0),
+                        Color(0xFF40E060),
+                        Color(0xFFFFE040),
+                        Color(0xFFFF4040),
                     ),
                     center = center,
                 ),
@@ -713,31 +1227,13 @@ private fun ColorWheelCard(
                 radius = radius,
                 center = center,
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.18f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = 1.2.dp.toPx()),
-            )
-            // Center crosshair
-            val cross = 6.dp.toPx()
-            drawLine(Color.White.copy(alpha = 0.28f), Offset(center.x - cross, center.y), Offset(center.x + cross, center.y), 1.dp.toPx())
-            drawLine(Color.White.copy(alpha = 0.28f), Offset(center.x, center.y - cross), Offset(center.x, center.y + cross), 1.dp.toPx())
-
-            // Draggable puck
+            drawCircle(Color.White.copy(alpha = 0.18f), radius, center, style = Stroke(1.dp.toPx()))
             val px = center.x + (ux0.toFloat() * radius)
             val py = center.y - (uy0.toFloat() * radius)
-            drawLine(Color.White.copy(alpha = 0.4f), center, Offset(px, py), 1.2.dp.toPx())
-            drawCircle(Color.Black.copy(alpha = 0.65f), 9.dp.toPx(), Offset(px, py))
-            drawCircle(Color.White, 7.dp.toPx(), Offset(px, py))
-            drawCircle(ConcatColors.accent, 3.5.dp.toPx(), Offset(px, py))
-        }
-
-        // Luma slider under wheel
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.colorStudio_luma), style = ConcatType.badge, color = ConcatColors.fgDim)
-            Spacer(Modifier.weight(1f))
-            Text(String.format(Locale.US, "%+.2f", wheel.luma), style = ConcatType.badge, color = ConcatColors.accent)
+            drawLine(Color.White.copy(alpha = 0.4f), center, Offset(px, py), 1.dp.toPx())
+            drawCircle(Color.Black.copy(alpha = 0.65f), 7.dp.toPx(), Offset(px, py))
+            drawCircle(Color.White, 5.5.dp.toPx(), Offset(px, py))
+            drawCircle(ConcatColors.accent, 2.8.dp.toPx(), Offset(px, py))
         }
         Slider(
             value = wheel.luma.toFloat().coerceIn(-1f, 1f),
@@ -749,7 +1245,7 @@ private fun ColorWheelCard(
                 activeTrackColor = ConcatColors.accent,
                 inactiveTrackColor = ConcatColors.fieldActive,
             ),
-            modifier = Modifier.height(26.dp),
+            modifier = Modifier.fillMaxWidth().height(24.dp),
         )
     }
 }
@@ -772,437 +1268,352 @@ private fun rgbToWheelXy(r: Double, g: Double, b: Double): Pair<Double, Double> 
     return ux to uy
 }
 
-// ── Tab 4: Interactive RGB & Hue Curves ──────────────────────────────────────────────────────────
+// ── Sub-Tab Pintar: Auto Enhance + Color Match ─────────────────────────────────────────────────────
 
 @Composable
-private fun CurvesTab(
+private fun SmartEnhanceAndMatchView(
     draft: ColorGradeParams,
-    onCommit: (ColorGradeParams) -> Unit,
+    busy: Boolean,
+    onApplySmart: (ColorGradeParams) -> Unit,
+    onPickReference: () -> Unit,
+    onStrengthChange: (Double) -> Unit,
+    onStrengthDone: () -> Unit,
+    onSkinProtectChange: (Boolean) -> Unit,
+    onApplyMatch: () -> Unit,
 ) {
-    var channel by remember { mutableStateOf(CurveChannel.Rgb) }
-
-    fun pointsFor(c: CurveChannel, g: ColorGradeParams): List<CurvePoint> = when (c) {
-        CurveChannel.Rgb -> g.curveRgb
-        CurveChannel.Red -> g.curveR
-        CurveChannel.Green -> g.curveG
-        CurveChannel.Blue -> g.curveB
-        CurveChannel.HueVsSat -> g.hueVsSat
-        CurveChannel.HueVsHue -> g.hueVsHue
-        CurveChannel.HueVsLuma -> g.hueVsLuma
+    val refPath = draft.refImagePath
+    var thumb by remember(refPath) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(refPath) {
+        thumb = if (refPath.isNullOrBlank()) null else withContext(Dispatchers.IO) { decodeThumb(refPath) }
     }
 
-    fun withPoints(c: CurveChannel, g: ColorGradeParams, pts: List<CurvePoint>): ColorGradeParams = when (c) {
-        CurveChannel.Rgb -> g.copy(curveRgb = pts)
-        CurveChannel.Red -> g.copy(curveR = pts)
-        CurveChannel.Green -> g.copy(curveG = pts)
-        CurveChannel.Blue -> g.copy(curveB = pts)
-        CurveChannel.HueVsSat -> g.copy(hueVsSat = pts)
-        CurveChannel.HueVsHue -> g.copy(hueVsHue = pts)
-        CurveChannel.HueVsLuma -> g.copy(hueVsLuma = pts)
-    }
-
-    val stored = pointsFor(channel, draft)
-    val defaultPts = remember(channel) {
-        if (channel.hueCurve) {
-            listOf(
-                CurvePoint(0.0, 0.5),
-                CurvePoint(0.25, 0.5),
-                CurvePoint(0.5, 0.5),
-                CurvePoint(0.75, 0.5),
-                CurvePoint(1.0, 0.5),
-            )
-        } else {
-            listOf(CurvePoint(0.0, 0.0), CurvePoint(0.5, 0.5), CurvePoint(1.0, 1.0))
-        }
-    }
-    var livePts by remember(channel, stored) {
-        mutableStateOf(if (stored.size >= 2) stored.sortedBy { it.x } else defaultPts)
-    }
-    val curChannel by rememberUpdatedState(channel)
-    val curDraft by rememberUpdatedState(draft)
-    val curCommit by rememberUpdatedState(onCommit)
-
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        for (c in CurveChannel.entries) {
-            ChoiceChip(
-                text = stringResource(c.labelRes),
-                selected = channel == c,
-                onClick = { channel = c },
-            )
-        }
-    }
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(186.dp)
-            .clip(RoundedCornerShape(Radii.lg))
-            .background(Color(0xFF0E1015))
-            .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.lg))
-            .padding(10.dp),
-    ) {
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(channel) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val nx = (down.position.x / w).coerceIn(0f, 1f).toDouble()
-                        val ny = (1f - down.position.y / h).coerceIn(0f, 1f).toDouble()
-                        val hitPx = 26.dp.toPx()
-
-                        var working = livePts.toMutableList()
-                        var activeIdx = working.indices.minByOrNull { idx ->
-                            val pt = working[idx]
-                            hypot(pt.x.toFloat() * w - down.position.x, (1f - pt.y.toFloat()) * h - down.position.y)
-                        }?.takeIf { idx ->
-                            val pt = working[idx]
-                            hypot(pt.x.toFloat() * w - down.position.x, (1f - pt.y.toFloat()) * h - down.position.y) <= hitPx
-                        } ?: -1
-
-                        if (activeIdx < 0 && working.size < 7) {
-                            working.add(CurvePoint(nx, ny))
-                            working.sortBy { it.x }
-                            activeIdx = working.indexOfFirst { abs(it.x - nx) < 1e-6 && abs(it.y - ny) < 1e-6 }
-                            livePts = working.toList()
-                        }
-
-                        if (activeIdx >= 0) {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.pressed } ?: break
-                                change.consume()
-                                val cx = (change.position.x / w).coerceIn(0f, 1f).toDouble()
-                                val cy = (1f - change.position.y / h).coerceIn(0f, 1f).toDouble()
-                                val pinnedX = when {
-                                    activeIdx == 0 && curChannel.hueCurve -> 0.0
-                                    activeIdx == working.lastIndex && curChannel.hueCurve -> 1.0
-                                    activeIdx == 0 -> cx.coerceIn(0.0, (working.getOrNull(1)?.x ?: 0.5) - 0.03)
-                                    activeIdx == working.lastIndex -> cx.coerceIn((working.getOrNull(activeIdx - 1)?.x ?: 0.5) + 0.03, 1.0)
-                                    else -> cx.coerceIn(working[activeIdx - 1].x + 0.03, working[activeIdx + 1].x - 0.03)
-                                }
-                                working[activeIdx] = CurvePoint(pinnedX, cy)
-                                livePts = working.toList()
-                            }
-                            curCommit(withPoints(curChannel, curDraft, livePts))
-                        }
-                    }
-                },
-        ) {
-            val w = size.width
-            val h = size.height
-            // 4x4 grid
-            for (i in 1..3) {
-                val frac = i / 4f
-                drawLine(Color.White.copy(alpha = 0.08f), Offset(w * frac, 0f), Offset(w * frac, h), 1.dp.toPx())
-                drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * frac), Offset(w, h * frac), 1.dp.toPx())
-            }
-            // Reference baseline (diagonal for RGB, 0.5 midline + hue spectrum bar for Hue curves)
-            if (channel.hueCurve) {
-                drawLine(Color.White.copy(alpha = 0.22f), Offset(0f, h * 0.5f), Offset(w, h * 0.5f), 1.dp.toPx())
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFFFF3B30),
-                            Color(0xFFFFCC00),
-                            Color(0xFF34C759),
-                            Color(0xFF00C7BE),
-                            Color(0xFF007AFF),
-                            Color(0xFFAF52DE),
-                            Color(0xFFFF3B30),
-                        ),
-                    ),
-                    topLeft = Offset(0f, h - 4.dp.toPx()),
-                    size = Size(w, 4.dp.toPx()),
-                )
-            } else {
-                drawLine(Color.White.copy(alpha = 0.2f), Offset(0f, h), Offset(w, 0f), 1.dp.toPx())
-            }
-
-            // Smooth sampled curve path
-            val path = Path()
-            val steps = 48
-            for (s in 0..steps) {
-                val x = s.toDouble() / steps
-                val y = sampleCurve(livePts, x)
-                val px = (x * w).toFloat()
-                val py = ((1.0 - y) * h).toFloat()
-                if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            drawPath(path, color = channel.tint, style = Stroke(width = 2.2.dp.toPx()))
-
-            // Control point handles
-            for (pt in livePts) {
-                val c = Offset((pt.x * w).toFloat(), ((1.0 - pt.y) * h).toFloat())
-                drawCircle(Color(0xFF0E1015), 7.dp.toPx(), c)
-                drawCircle(channel.tint, 5.5.dp.toPx(), c)
-                drawCircle(Color.White, 2.5.dp.toPx(), c)
-            }
-        }
-    }
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.colorStudio_curveHint),
-            style = ConcatType.caption,
-            color = ConcatColors.fgDim,
-            modifier = Modifier.weight(1f),
-        )
-        GhostButton(
-            text = stringResource(R.string.colorStudio_resetCurve),
-            icon = ConcatIcons.Reset,
-            height = 32.dp,
-            onClick = {
-                livePts = defaultPts
-                onCommit(withPoints(channel, draft, emptyList()))
-            },
-        )
-    }
-}
-
-private fun sampleCurve(pts: List<CurvePoint>, x: Double): Double {
-    if (pts.isEmpty()) return x
-    if (x <= pts.first().x) return pts.first().y
-    if (x >= pts.last().x) return pts.last().y
-    for (i in 0 until pts.size - 1) {
-        val a = pts[i]
-        val b = pts[i + 1]
-        if (x <= b.x) {
-            val span = max(1e-6, b.x - a.x)
-            val t = ((x - a.x) / span).coerceIn(0.0, 1.0)
-            // Hermite smoothstep for clean filmic spline
-            val s = t * t * (3.0 - 2.0 * t)
-            return (a.y + (b.y - a.y) * s).coerceIn(0.0, 1.0)
-        }
-    }
-    return pts.last().y
-}
-
-// ── Tab 5: 8-Channel HSL Secondary / Color Mixer ─────────────────────────────────────────────────
-
-@Composable
-private fun HslSecondaryTab(
-    draft: ColorGradeParams,
-    onDraft: (ColorGradeParams) -> Unit,
-    onCommit: (ColorGradeParams) -> Unit,
-) {
-    var selectedBand by remember { mutableIntStateOf(0) }
-    val active = draft.hsl.channel(selectedBand)
-
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-    ) {
-        for (band in HSL_BANDS) {
-            val ch = draft.hsl.channel(band.index)
-            val edited = abs(ch.hue) > 0.5 || abs(ch.saturation) > 0.5 || abs(ch.luminance) > 0.5
-            val selected = selectedBand == band.index
-            Column(
-                Modifier
-                    .clip(RoundedCornerShape(Radii.md))
-                    .background(if (selected) ConcatColors.accentSoft else ConcatColors.raised)
-                    .border(1.dp, if (selected) ConcatColors.accent else ConcatColors.line, RoundedCornerShape(Radii.md))
-                    .clickable { selectedBand = band.index }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(band.swatch)
-                        .border(if (selected) 2.dp else 1.dp, Color.White.copy(alpha = if (selected) 0.9f else 0.25f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (edited) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
-                    }
-                }
-                Text(stringResource(band.labelRes), style = ConcatType.badge, color = if (selected) ConcatColors.accent else ConcatColors.fg)
-            }
-        }
-    }
-
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_hslHue),
-        value = active.hue.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(hue = it.toDouble())))) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_hslSat),
-        value = active.saturation.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(saturation = it.toDouble())))) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_hslLuma),
-        value = active.luminance.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(hsl = draft.hsl.withChannel(selectedBand, active.copy(luminance = it.toDouble())))) },
-        onDone = { onCommit(draft) },
-    )
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        GhostButton(
-            text = stringResource(R.string.colorStudio_resetChannel),
-            icon = ConcatIcons.Reset,
-            height = 32.dp,
-            onClick = { onCommit(draft.copy(hsl = draft.hsl.withChannel(selectedBand, HslChannel()))) },
-        )
-    }
-}
-
-// ── Tab 6: Creative, .cube LUT & Presets ─────────────────────────────────────────────────────────
-
-@Composable
-private fun CreativeTab(
-    draft: ColorGradeParams,
-    presets: List<ColorPreset>,
-    onDraft: (ColorGradeParams) -> Unit,
-    onCommit: (ColorGradeParams) -> Unit,
-    onPickLut: () -> Unit,
-    onClearLut: () -> Unit,
-    onOpenSavePreset: () -> Unit,
-    onApplyPreset: (ColorPreset) -> Unit,
-    onDeletePreset: (String) -> Unit,
-) {
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_fadedFilm),
-        value = draft.fadedFilm.toFloat(),
-        range = 0f..100f,
-        describe = { "${it.roundToInt()}%" },
-        onChange = { onDraft(draft.copy(fadedFilm = it.toDouble())) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_sharpen),
-        value = draft.sharpen.toFloat(),
-        range = 0f..100f,
-        describe = { "${it.roundToInt()}%" },
-        onChange = { onDraft(draft.copy(sharpen = it.toDouble())) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_vignetteAmount),
-        value = draft.vignetteAmount.toFloat(),
-        range = -100f..100f,
-        describe = ::signedInt,
-        onChange = { onDraft(draft.copy(vignetteAmount = it.toDouble())) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_vignetteFeather),
-        value = draft.vignetteFeather.toFloat(),
-        range = 0f..100f,
-        describe = { "${it.roundToInt()}%" },
-        onChange = { onDraft(draft.copy(vignetteFeather = it.toDouble())) },
-        onDone = { onCommit(draft) },
-    )
-    ValueSlider(
-        label = stringResource(R.string.colorStudio_filmGrain),
-        value = draft.filmGrain.toFloat(),
-        range = 0f..100f,
-        describe = { "${it.roundToInt()}%" },
-        onChange = { onDraft(draft.copy(filmGrain = it.toDouble())) },
-        onDone = { onCommit(draft) },
-    )
-
-    // .cube 3D LUT row
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radii.md))
-            .background(ConcatColors.raised)
-            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.colorStudio_lutCube), style = ConcatType.label, color = ConcatColors.fg)
-            Text(
-                draft.lutPath?.let { File(it).name } ?: stringResource(R.string.colorStudio_noLut),
-                style = ConcatType.caption,
-                color = ConcatColors.fgDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (!draft.lutPath.isNullOrBlank()) {
-            IconAction(ConcatIcons.Trash, stringResource(R.string.common_delete), onClearLut, tint = ConcatColors.danger, size = 16.dp, box = 32.dp)
-        }
-        GhostButton(text = stringResource(R.string.colorStudio_pickLut), height = 32.dp, onClick = onPickLut)
-    }
-
-    if (!draft.lutPath.isNullOrBlank()) {
-        ValueSlider(
-            label = stringResource(R.string.colorStudio_lutStrength),
-            value = draft.lutStrength.toFloat(),
-            range = 0f..100f,
-            describe = { "${it.roundToInt()}%" },
-            onChange = { onDraft(draft.copy(lutStrength = it.toDouble())) },
-            onDone = { onCommit(draft) },
-        )
-    }
-
-    // Presets
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.colorStudio_presets), style = ConcatType.label, color = ConcatColors.fg, modifier = Modifier.weight(1f))
-        GhostButton(
-            text = stringResource(R.string.colorStudio_savePreset),
-            icon = ConcatIcons.Save,
-            height = 32.dp,
-            onClick = onOpenSavePreset,
-        )
-    }
-    if (presets.isEmpty()) {
-        Text(stringResource(R.string.colorStudio_noPresets), style = ConcatType.caption, color = ConcatColors.fgDim)
-    } else {
+        // One-tap Auto Enhance cards
+        Text(stringResource(R.string.colorStudio_autoEnhance), style = ConcatType.caption, color = ConcatColors.fgMuted)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (preset in presets) {
-                Row(
+            for (preset in BUILTIN_PRESETS.take(4)) {
+                Box(
                     Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(17.dp))
+                        .clip(RoundedCornerShape(Radii.md))
                         .background(ConcatColors.raised)
-                        .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(17.dp))
-                        .clickable { onApplyPreset(preset) }
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .border(1.dp, preset.accent.copy(alpha = 0.55f), RoundedCornerShape(Radii.md))
+                        .clickable { onApplySmart(preset.params.copy(splitCompare = draft.splitCompare)) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(preset.name, style = ConcatType.label, color = ConcatColors.fg, maxLines = 1)
-                    IconAction(
-                        icon = ConcatIcons.Close,
-                        label = stringResource(R.string.common_delete),
-                        onClick = { onDeletePreset(preset.name) },
-                        tint = ConcatColors.fgDim,
-                        size = 13.dp,
-                        box = 24.dp,
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(preset.accent))
+                        Text(stringResource(preset.nameRes), style = ConcatType.caption, color = ConcatColors.fg)
+                    }
+                }
+            }
+        }
+
+        // Color Match (Jiplak Gambar Referensi)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Radii.md))
+                .background(ConcatColors.raised)
+                .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                .padding(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Box(
+                Modifier
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(Radii.sm))
+                    .background(ConcatColors.well)
+                    .border(1.dp, ConcatColors.lineStrong, RoundedCornerShape(Radii.sm))
+                    .clickable(onClick = onPickReference),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Icon(ConcatIcons.Image, contentDescription = null, tint = ConcatColors.fgDim, modifier = Modifier.size(24.dp))
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.colorStudio_tabMatch), style = ConcatType.label, color = ConcatColors.fg)
+                Text(
+                    if (refPath.isNullOrBlank()) stringResource(R.string.colorStudio_matchHint) else File(refPath).name,
+                    style = ConcatType.caption,
+                    color = ConcatColors.fgMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GhostButton(
+                        text = stringResource(R.string.colorStudio_pickReference),
+                        height = 30.dp,
+                        onClick = onPickReference,
+                    )
+                    if (!refPath.isNullOrBlank()) {
+                        AccentButton(
+                            text = if (busy) stringResource(R.string.colorStudio_matching) else stringResource(R.string.colorStudio_applyMatch),
+                            height = 30.dp,
+                            enabled = !busy,
+                            onClick = onApplyMatch,
+                        )
+                    }
+                }
+            }
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ConcatColors.accent)
+            }
+        }
+
+        ValueSlider(
+            label = stringResource(R.string.colorStudio_matchStrength),
+            value = (draft.matchStrength * 100.0).toFloat(),
+            range = 0f..100f,
+            describe = { "${it.roundToInt()}%" },
+            onChange = { onStrengthChange(it / 100.0) },
+            onDone = onStrengthDone,
+        )
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Radii.sm))
+                .background(ConcatColors.raised)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.colorStudio_skinProtect), style = ConcatType.label, color = ConcatColors.fg, modifier = Modifier.weight(1f))
+            Switch(checked = draft.skinProtect, onCheckedChange = onSkinProtectChange)
+        }
+    }
+}
+
+// ── Main Tab: Preset ───────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ColorPresetTab(
+    presets: List<ColorPreset>,
+    onApplyBuiltIn: (ColorGradeParams) -> Unit,
+    onApplyUser: (ColorPreset) -> Unit,
+    onDeleteUser: (String) -> Unit,
+    onSaveClick: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.colorStudio_presets), style = ConcatType.label, color = ConcatColors.fg, modifier = Modifier.weight(1f))
+            GhostButton(text = stringResource(R.string.colorStudio_savePreset), icon = ConcatIcons.Save, height = 32.dp, onClick = onSaveClick)
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(BUILTIN_PRESETS, key = { it.id }) { p ->
+                Column(
+                    Modifier
+                        .width(86.dp)
+                        .clip(RoundedCornerShape(Radii.md))
+                        .background(ConcatColors.raised)
+                        .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                        .clickable { onApplyBuiltIn(p.params) }
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(p.accent, ConcatColors.panel)))
+                            .border(1.dp, p.accent, CircleShape),
+                    )
+                    Text(
+                        stringResource(p.nameRes),
+                        style = ConcatType.caption.copy(fontSize = 10.sp),
+                        color = ConcatColors.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
+
+        if (presets.isNotEmpty()) {
+            Text(stringResource(R.string.colorStudio_savedPresets), style = ConcatType.caption, color = ConcatColors.fgMuted)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(presets, key = { it.name }) { p ->
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(Radii.md))
+                            .background(ConcatColors.raised)
+                            .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                            .clickable { onApplyUser(p) }
+                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(p.name, style = ConcatType.caption, color = ConcatColors.fg)
+                        Icon(
+                            imageVector = ConcatIcons.Close,
+                            contentDescription = stringResource(R.string.common_delete),
+                            tint = ConcatColors.fgDim,
+                            modifier = Modifier.size(14.dp).clickable { onDeleteUser(p.name) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
-// ── Live CPU RGB Histogram & Luma Waveform Scopes Card ───────────────────────────────────────────
+// ── Main Tab: Filter & 3D LUT ──────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun ColorFilterTab(
+    draft: ColorGradeParams,
+    onDraft: (ColorGradeParams) -> Unit,
+    onCommit: (ColorGradeParams) -> Unit,
+    onPickLut: () -> Unit,
+    onOpenFilters: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Radii.md))
+                .background(ConcatColors.raised)
+                .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.colorStudio_lutTitle), style = ConcatType.label, color = ConcatColors.fg)
+                Text(
+                    draft.lutPath?.let { File(it).name } ?: stringResource(R.string.colorStudio_lutNone),
+                    style = ConcatType.caption,
+                    color = ConcatColors.fgMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            GhostButton(text = stringResource(R.string.colorStudio_loadLut), height = 32.dp, onClick = onPickLut)
+            if (!draft.lutPath.isNullOrBlank()) {
+                SmallResetPill { onCommit(draft.copy(lutPath = null, lutStrength = 100.0)) }
+            }
+        }
+
+        if (!draft.lutPath.isNullOrBlank()) {
+            ValueSlider(
+                label = stringResource(R.string.colorStudio_lutStrength),
+                value = draft.lutStrength.toFloat(),
+                range = 0f..100f,
+                describe = { "${it.roundToInt()}%" },
+                onChange = { onDraft(draft.copy(lutStrength = it.toDouble())) },
+                onDone = { onCommit(draft) },
+            )
+        }
+
+        GhostButton(
+            text = stringResource(R.string.colorStudio_openFullFilters),
+            icon = ConcatIcons.Filter,
+            height = 38.dp,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenFilters,
+        )
+    }
+}
+
+// ── Main Tab: Kualitas Video (Quality + Scopes) ────────────────────────────────────────────────────
+
+@Composable
+private fun VideoQualityTab(
+    draft: ColorGradeParams,
+    scopes: ColorScopes?,
+    showScopes: Boolean,
+    scopeMode: Int,
+    onToggleScopes: () -> Unit,
+    onScopeMode: (Int) -> Unit,
+    onRefreshScopes: () -> Unit,
+    onDraft: (ColorGradeParams) -> Unit,
+    onCommit: (ColorGradeParams) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AccentButton(
+                text = stringResource(R.string.colorStudio_hdEnhance),
+                height = 34.dp,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onCommit(
+                        draft.copy(
+                            sharpen = max(draft.sharpen, 35.0),
+                            clarity = max(draft.clarity, 24.0),
+                            dehaze = max(draft.dehaze, 14.0),
+                            vibrance = max(draft.vibrance, 16.0),
+                            contrast = max(draft.contrast, 10.0),
+                        ),
+                    )
+                },
+            )
+            GhostButton(
+                text = stringResource(R.string.colorStudio_scopes),
+                icon = ConcatIcons.Meter,
+                height = 34.dp,
+                onClick = onToggleScopes,
+            )
+        }
+
+        if (showScopes) {
+            ColorScopesCard(scopes, scopeMode, onScopeMode, onRefreshScopes)
+        }
+
+        ValueSlider(
+            label = stringResource(R.string.colorStudio_sharpen),
+            value = draft.sharpen.toFloat(),
+            range = 0f..100f,
+            describe = { "${it.roundToInt()}" },
+            onChange = { onDraft(draft.copy(sharpen = it.toDouble())) },
+            onDone = { onCommit(draft) },
+        )
+        ValueSlider(
+            label = stringResource(R.string.colorStudio_clarity),
+            value = draft.clarity.toFloat(),
+            range = -100f..100f,
+            describe = { "${it.roundToInt()}" },
+            onChange = { onDraft(draft.copy(clarity = it.toDouble())) },
+            onDone = { onCommit(draft) },
+        )
+        ValueSlider(
+            label = stringResource(R.string.colorStudio_dehaze),
+            value = draft.dehaze.toFloat(),
+            range = -100f..100f,
+            describe = { "${it.roundToInt()}" },
+            onChange = { onDraft(draft.copy(dehaze = it.toDouble())) },
+            onDone = { onCommit(draft) },
+        )
+        ValueSlider(
+            label = stringResource(R.string.colorStudio_vibrance),
+            value = draft.vibrance.toFloat(),
+            range = -100f..100f,
+            describe = { "${it.roundToInt()}" },
+            onChange = { onDraft(draft.copy(vibrance = it.toDouble())) },
+            onDone = { onCommit(draft) },
+        )
+    }
+}
 
 @Composable
 private fun ColorScopesCard(
@@ -1215,66 +1626,58 @@ private fun ColorScopesCard(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radii.md))
-            .background(Color(0xFF0A0C10))
+            .background(Color(0xFF0C0E13))
             .border(1.dp, ConcatColors.line, RoundedCornerShape(Radii.md))
-            .padding(Spacing.sm),
+            .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ChoiceChip(stringResource(R.string.colorStudio_histogram), selected = mode == 0, onClick = { onMode(0) })
             ChoiceChip(stringResource(R.string.colorStudio_waveform), selected = mode == 1, onClick = { onMode(1) })
             Spacer(Modifier.weight(1f))
-            IconAction(ConcatIcons.Reset, stringResource(R.string.colorStudio_refreshScopes), onRefresh, tint = ConcatColors.fgDim, size = 15.dp, box = 26.dp)
+            SmallResetPill(onRefresh)
         }
-        Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(72.dp)) {
             if (scopes == null) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ConcatColors.accent, strokeWidth = 2.dp)
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.colorStudio_loadingScopes), style = ConcatType.caption, color = ConcatColors.fgDim)
+                }
             } else if (mode == 0) {
                 Canvas(Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    for (i in 1..3) {
-                        val y = h * (i / 4f)
-                        drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, y), Offset(w, y), 1f)
-                    }
-                    fun drawChannel(bins: FloatArray, tint: Color) {
+                    fun drawHist(bins: FloatArray, color: Color) {
                         if (bins.size < 2) return
-                        val fill = Path().apply { moveTo(0f, h) }
-                        val stroke = Path()
+                        val p = Path()
+                        val stepX = size.width / (bins.size - 1)
+                        p.moveTo(0f, size.height)
                         for (i in bins.indices) {
-                            val x = w * i / (bins.size - 1)
-                            val y = h * (1f - bins[i].coerceIn(0f, 1f))
-                            fill.lineTo(x, y)
-                            if (i == 0) stroke.moveTo(x, y) else stroke.lineTo(x, y)
+                            val x = i * stepX
+                            val y = size.height * (1f - bins[i].coerceIn(0f, 1f))
+                            p.lineTo(x, y)
                         }
-                        fill.lineTo(w, h)
-                        fill.close()
-                        drawPath(fill, color = tint.copy(alpha = 0.32f))
-                        drawPath(stroke, color = tint.copy(alpha = 0.9f), style = Stroke(width = 1.4.dp.toPx()))
+                        p.lineTo(size.width, size.height)
+                        p.close()
+                        drawPath(p, color = color.copy(alpha = 0.25f))
+                        drawPath(p, color = color.copy(alpha = 0.85f), style = Stroke(1.2.dp.toPx()))
                     }
-                    drawChannel(scopes.histLuma, Color.White.copy(alpha = 0.45f))
-                    drawChannel(scopes.histR, Color(0xFFFF4D4D))
-                    drawChannel(scopes.histG, Color(0xFF4DE080))
-                    drawChannel(scopes.histB, Color(0xFF4DA6FF))
+                    drawHist(scopes.histR, Color(0xFFFF5252))
+                    drawHist(scopes.histG, Color(0xFF4CE08A))
+                    drawHist(scopes.histB, Color(0xFF4DA6FF))
                 }
             } else {
                 Canvas(Modifier.fillMaxSize()) {
-                    val cols = scopes.waveformCols.coerceAtLeast(1)
-                    val rows = scopes.waveformRows.coerceAtLeast(1)
-                    val cellW = size.width / cols
-                    val cellH = size.height / rows
-                    drawLine(Color.White.copy(alpha = 0.1f), Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), 1f)
-                    for (c in 0 until cols) {
-                        for (r in 0 until rows) {
-                            val idx = c * rows + r
-                            if (idx >= scopes.waveform.size) continue
-                            val density = scopes.waveform[idx].coerceIn(0f, 1f)
-                            if (density > 0.02f) {
-                                val yTop = (rows - 1 - r) * cellH
+                    val cols = scopes.waveformCols
+                    val rows = scopes.waveformRows
+                    val cw = size.width / cols
+                    val rh = size.height / rows
+                    for (r in 0 until rows) {
+                        for (c in 0 until cols) {
+                            val idx = r * cols + c
+                            val v = scopes.waveform.getOrNull(idx) ?: 0f
+                            if (v > 0.02f) {
                                 drawRect(
-                                    color = Color(0xFF38F2A6).copy(alpha = (0.15f + density * 0.85f).coerceIn(0f, 1f)),
-                                    topLeft = Offset(c * cellW, yTop),
-                                    size = Size(cellW + 0.5f, cellH + 0.5f),
+                                    color = ConcatColors.accent.copy(alpha = v.coerceIn(0.05f, 0.95f)),
+                                    topLeft = Offset(c * cw, size.height - (r + 1) * rh),
+                                    size = Size(cw + 0.5f, rh + 0.5f),
                                 )
                             }
                         }
@@ -1285,25 +1688,13 @@ private fun ColorScopesCard(
     }
 }
 
-private fun signedInt(v: Float): String {
-    val n = v.roundToInt()
-    return if (n > 0) "+$n" else "$n"
-}
-
-private fun decodeThumbnailSafe(path: String, maxSide: Int): Bitmap? {
-    return try {
-        val file = File(path)
-        if (!file.isFile) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        val w = bounds.outWidth
-        val h = bounds.outHeight
-        if (w <= 0 || h <= 0) return null
-        var sample = 1
-        while (max(w / sample, h / sample) > maxSide * 2) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeFile(path, opts)
-    } catch (_: Throwable) {
-        null
-    }
+private fun decodeThumb(path: String): Bitmap? = try {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, opts)
+    val maxDim = max(opts.outWidth, opts.outHeight).coerceAtLeast(1)
+    val sample = (maxDim / 180).coerceAtLeast(1)
+    val read = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeFile(path, read)
+} catch (_: Exception) {
+    null
 }

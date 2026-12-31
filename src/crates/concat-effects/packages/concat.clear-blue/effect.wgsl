@@ -5,7 +5,7 @@ struct Params { amount: f32 }
 fn effect(uv: vec2<f32>) -> vec4<f32> {
     let c = sample(uv);
     let a = params.amount / 100.0;
-    var out = white_balance(c.rgb, mix(6500.0, 5600.0, a));
+    var out = white_balance(c.rgb, mix(6500.0, 8200.0, a));
     out = hsl_band(out, 210.0, 55.0, -6.0 * a, 1.0 + 0.42 * a, 1.0 + 0.06 * a);
     out = hsl_band(out, 180.0, 45.0, 8.0 * a, 1.0 + 0.28 * a, 1.04);
     out = vibrance(out, 0.25 * a);

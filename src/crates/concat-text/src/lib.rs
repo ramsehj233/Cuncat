@@ -386,7 +386,7 @@ const BUNDLED: [&[u8]; 5] = [
 /// (regular) weight: fontdb sets no variation axes. Kosugi Maru carries
 /// Japanese, Secular One and Rubik Scribble Hebrew. The window registers the
 /// same bytes for its preset cards (concat's fonts.rs).
-pub const BASE_FONTS: [&[u8]; 143] = [
+pub const BASE_FONTS: [&[u8]; 168] = [
     include_bytes!("../fonts/Inter-Regular.ttf"),
     include_bytes!("../fonts/Inter-SemiBold.ttf"),
     include_bytes!("../fonts/Inter-Bold.ttf"),
@@ -532,6 +532,32 @@ pub const BASE_FONTS: [&[u8]; 143] = [
     include_bytes!("../fonts/BungeeShade-Regular.ttf"),
     include_bytes!("../fonts/ChakraPetch-Bold.ttf"),
     include_bytes!("../fonts/Teko-Bold.ttf"),
+    // 25 additional CapCut-inspired sans, serif, display & script fonts (SIL OFL)
+    include_bytes!("../fonts/FiraSans-SemiBold.ttf"),
+    include_bytes!("../fonts/Cardo-Regular.ttf"),
+    include_bytes!("../fonts/Limelight-Regular.ttf"),
+    include_bytes!("../fonts/PaytoneOne-Regular.ttf"),
+    include_bytes!("../fonts/Aclonica-Regular.ttf"),
+    include_bytes!("../fonts/Amaranth-Bold.ttf"),
+    include_bytes!("../fonts/BalsamiqSans-Bold.ttf"),
+    include_bytes!("../fonts/BreeSerif-Regular.ttf"),
+    include_bytes!("../fonts/Caudex-Bold.ttf"),
+    include_bytes!("../fonts/ChangaOne-Regular.ttf"),
+    include_bytes!("../fonts/Chewy-Regular.ttf"),
+    include_bytes!("../fonts/Damion-Regular.ttf"),
+    include_bytes!("../fonts/FugazOne-Regular.ttf"),
+    include_bytes!("../fonts/Knewave-Regular.ttf"),
+    include_bytes!("../fonts/LobsterTwo-Bold.ttf"),
+    include_bytes!("../fonts/Modak-Regular.ttf"),
+    include_bytes!("../fonts/OleoScript-Bold.ttf"),
+    include_bytes!("../fonts/Philosopher-Bold.ttf"),
+    include_bytes!("../fonts/RammettoOne-Regular.ttf"),
+    include_bytes!("../fonts/RubikMonoOne-Regular.ttf"),
+    include_bytes!("../fonts/Rye-Regular.ttf"),
+    include_bytes!("../fonts/Sriracha-Regular.ttf"),
+    include_bytes!("../fonts/Syncopate-Bold.ttf"),
+    include_bytes!("../fonts/VarelaRound-Regular.ttf"),
+    include_bytes!("../fonts/YatraOne-Regular.ttf"),
 ];
 
 /// Noto Sans CJK SC, cut to GB 2312, Big5 level 1, JIS X 0208, KS X 1001's
@@ -602,6 +628,24 @@ pub const SCRIPT_FALLBACKS: [&[u8]; 6] = [
 /// for a name it does not know.
 const RETIRED: [&str; 2] = ["Helvetica Neue", "Synonym"];
 
+/// Friendly CapCut-style font family names mapped to dedicated bundled OFL faces
+/// so Android preview and Rust export paint identical typography.
+const FONT_ALIASES: [(&str, &str); 4] = [
+    ("Sans Serif", "Fira Sans"),
+    ("Classic Serif", "Cardo"),
+    ("Jukebox", "Limelight"),
+    ("Populus", "Paytone One"),
+];
+
+fn resolve_font_alias(family: &str) -> &str {
+    for (alias, target) in FONT_ALIASES {
+        if family.eq_ignore_ascii_case(alias) {
+            return target;
+        }
+    }
+    family
+}
+
 impl Fonts {
     /// The bundled faces, the system's fonts, and a face for every script
     /// the bundled ones lack.
@@ -620,8 +664,9 @@ impl Fonts {
     /// that family is known. What a preset is checked by: one that names a
     /// face must be drawn in it, not in a fallback.
     pub fn missing(&self, family: &str, weight: u16, text: &str) -> Vec<char> {
+        let resolved = resolve_font_alias(family.trim());
         let query = fontdb::Query {
-            families: &[fontdb::Family::Name(family)],
+            families: &[fontdb::Family::Name(resolved)],
             weight: fontdb::Weight(weight),
             ..fontdb::Query::default()
         };
@@ -689,7 +734,13 @@ impl Fonts {
     /// without regard to case: what a font picker offers. The bundled face
     /// is among them.
     pub fn families(&self) -> Vec<String> {
-        family_names(&self.db)
+        let mut names = family_names(&self.db);
+        for (alias, _) in FONT_ALIASES {
+            names.push(alias.to_owned());
+        }
+        names.sort_by_cached_key(|name| name.to_lowercase());
+        names.dedup();
+        names
     }
 }
 
@@ -730,7 +781,7 @@ impl Fonts {
     /// [`Fonts::pick`] for one look of a title: its family, at a weight
     /// and slant that may be a run's rather than the title's.
     fn pick_face(&self, family: &str, weight: f64, italic: bool) -> Result<fontdb::ID, Error> {
-        let mut family = family.trim().trim_matches('"').trim_matches('\'');
+        let mut family = resolve_font_alias(family.trim().trim_matches('"').trim_matches('\''));
         if RETIRED.contains(&family) {
             family = BUNDLED_FAMILY;
         }

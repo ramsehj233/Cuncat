@@ -9,6 +9,7 @@ struct Params {
     temperature: f32,
     tint: f32,
     exposure: f32,
+    brightness: f32,
     contrast: f32,
     highlights: f32,
     shadows: f32,
@@ -215,8 +216,9 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
     c = white_balance(c, params.temperature, params.tint);
     c = contrast(c, max(0.05, 1.0 + params.contrast / 100.0));
 
-    // 2. Display-space tonal bands (shadows, highlights, whites, blacks, dehaze)
+    // 2. Display-space brightness & tonal bands (shadows, highlights, whites, blacks, dehaze)
     var d = to_display(c);
+    d = cs_lifted(d, params.brightness / 100.0 * 0.35);
     let lum = luma(clamp(d, vec3<f32>(0.0), vec3<f32>(1.0)));
     let low = (1.0 - smoothstep(0.0, 0.52, lum)) * params.shadows / 100.0 * 0.20;
     let high = smoothstep(0.48, 1.0, lum) * params.highlights / 100.0 * 0.20;

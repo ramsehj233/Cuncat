@@ -182,20 +182,75 @@ fun CatalogueSheet(shelf: Shelf, catalogue: CatalogueViewModel, editor: EditorVi
                     shown.isEmpty() -> SectionLabel(stringResource(R.string.phoneCatalogue_nothingMatches))
                 }
                 if (shelf != Shelf.Transitions && clip == null && !asOverlay) SectionLabel(stringResource(R.string.phoneCatalogue_selectOrOverlay))
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(92.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for ((group, packages) in shown.groupBy { it.category }.toSortedMap()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "header-$group") {
-                            Text(group, color = Palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                if (shelf == Shelf.Filters) {
+                    val filterLinks = clip?.videoEffects?.mapIndexedNotNull { idx, link ->
+                        val k = catalogue.find(link.id)?.kind
+                        if (k == "filter") Triple("videoEffects", idx, link) else null
+                    }.orEmpty()
+                    val appliedFilterIds = filterLinks.map { it.third.id }.toSet()
+                    val latestFilter = filterLinks.lastOrNull()
+                    val latestPkg = latestFilter?.let { catalogue.find(it.third.id) }
+                    val intensityTitle = stringResource(R.string.studio_intensity)
+                    val latestKnob = latestPkg?.params?.firstOrNull { it.key == latestPkg.intensity }
+                        ?: latestPkg?.params?.firstOrNull { it.type == "float" || it.type == "int" }
+                        ?: latestPkg?.let {
+                            ParamInfo("intensity", intensityTitle, "float", 0.0, 100.0, 100.0, 1.0, "%", emptyList(), emptyList())
                         }
-                        items(packages, key = { it.id }) { pkg ->
-                            PackageTile(pkg, enabled = clip != null || shelf == Shelf.Transitions || asOverlay) {
-                                editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = asOverlay)
-                                if (pkg.params.any { it.sliderable } || pkg.kind == "filter") tab = 1
+                    CapCutFilterGrid(
+                        packages = shown,
+                        view = editorUi.view,
+                        selectedClip = clip,
+                        position = editorUi.position,
+                        appliedIds = appliedFilterIds,
+                        focusedFilterId = latestFilter?.third?.id,
+                        enabled = clip != null || asOverlay,
+                        hasActiveLinks = filterLinks.isNotEmpty(),
+                        showApplyAll = true,
+                        onApplyAll = {
+                            if (filterLinks.isNotEmpty()) {
+                                editor.applyShelfToAllClips(shelfIds, filterLinks.map { it.third }, "videoEffects")
+                            }
+                        },
+                        onClearAll = {
+                            clip?.let { c -> editor.removeLinks(c.id, filterLinks.map { it.first to it.second }) }
+                        },
+                        onPickFilter = { pkg ->
+                            editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = asOverlay)
+                        },
+                        gridMaxHeight = 420.dp,
+                        showCategoryBar = false,
+                        intensitySlot = if (clip != null && latestFilter != null && latestKnob != null) {
+                            {
+                                val link = latestFilter.third
+                                val curVal = link.params[latestKnob.key] ?: latestKnob.default
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                                    ParamControl(latestKnob, curVal) { next ->
+                                        val out = JSONObject(link.raw.toString())
+                                        val p = out.optJSONObject("params") ?: JSONObject()
+                                        p.put(latestKnob.key, next)
+                                        out.put("params", p).put("enabled", true)
+                                        editor.setLink(clip.id, latestFilter.first, latestFilter.second, out)
+                                    }
+                                }
+                            }
+                        } else null,
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(92.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for ((group, packages) in shown.groupBy { it.category }.toSortedMap()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "header-$group") {
+                                Text(group, color = Palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                            }
+                            items(packages, key = { it.id }) { pkg ->
+                                PackageTile(pkg, enabled = clip != null || shelf == Shelf.Transitions || asOverlay) {
+                                    editor.applyPackage(pkg.kind, pkg.id, pkg.name, asOverlay = asOverlay)
+                                    if (pkg.params.any { it.sliderable } || pkg.kind == "filter") tab = 1
+                                }
                             }
                         }
                     }
